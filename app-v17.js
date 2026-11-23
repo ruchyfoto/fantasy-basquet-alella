@@ -278,7 +278,7 @@ function renderCoachPanel(){
   }
   section.style.display='';
   state.hlSel=state.hlSel||{};
-  $('coachPanelSubtitle').textContent=`Hola ${state.coachContext[0].coach_name}. Un cop registrat el resultat, tria fins a 3 jugadors destacats per ordre d’importància: el 1r suma +7 punts, el 2n +5 i el 3r +3.`;
+  $('coachPanelSubtitle').textContent=`Hola ${state.coachContext[0].coach_name}. Registra el resultat del partit i, després, tria fins a 3 jugadors destacats per ordre d’importància: el 1r suma +7 punts, el 2n +5 i el 3r +3.`;
   $('coachPanelGrid').innerHTML=state.coachContext.map(ctx=>{
     const tid=String(ctx.real_team_id);
     if(!state.hlSel[tid]) state.hlSel[tid]=(ctx.highlighted_player_ids||[]).map(String);
@@ -287,12 +287,13 @@ function renderCoachPanel(){
     const saved=(ctx.highlighted_player_ids||[]).length;
     return `<article class="coach-team-panel card">
       <div class="coach-team-header"><div><span class="coach-label">EQUIP</span><h3>${escapeHtml(ctx.real_team_name)}</h3><p>${ctx.result==='win'?'🟢 Victòria':ctx.result==='loss'?'🔴 Derrota':'⏳ Resultat pendent'} · Jornada ${ctx.round_number}</p></div><div class="pill">${saved?`⭐ ${saved} destacat${saved>1?'s':''} desat${saved>1?'s':''}`:'Sense destacats'}</div></div>
+      <div class="coach-result"><b>Resultat del partit</b><div class="coach-result-btns"><button type="button" class="res-win${ctx.result==='win'?' on':''}" data-res="win" data-res-team="${tid}">🟢 Victòria</button><button type="button" class="res-loss${ctx.result==='loss'?' on':''}" data-res="loss" data-res-team="${tid}">🔴 Derrota</button>${ctx.result?`<button type="button" class="res-clear" data-res="clear" data-res-team="${tid}">Esborrar</button>`:''}</div><small>Es pot canviar fins que l’administrador processi la jornada.</small></div>
       ${ctx.result ? `<div class="coach-player-list">${players.map(p=>{
         const k=sel.indexOf(String(p.id));
         return `<button class="coach-player-option${k>=0?' selected':''}" data-hl-pick="${p.id}" data-hl-team="${tid}"><span class="coach-player-main"><b>#${escapeHtml(String(p.shirt_number ?? '—').replace(/\.0$/,''))}</b><span>${escapeHtml(p.name)} ${escapeHtml(p.surname||'')}</span></span><span>${k>=0?`${HL_MEDAL[k]} ${k+1}r · +${HL_PTS[k]}`:'Seleccionar'}</span></button>`;
       }).join('')}</div>
       <p class="muted" style="margin:.6rem 0 .3rem">Toca els jugadors per ordre: el primer que triïs és el més important. Torna a tocar-ne un per treure’l.</p>
-      <button class="primary" data-hl-save="${tid}" ${sel.length?'':'disabled'}>Desar destacats (${sel.length}/3)</button>` : `<div class="notice">Quan l’administrador registri el resultat, podràs seleccionar els jugadors destacats.</div>`}
+      <button class="primary" data-hl-save="${tid}" ${sel.length?'':'disabled'}>Desar destacats (${sel.length}/3)</button>` : `<div class="notice">Registra el resultat del partit (victòria o derrota) i podràs seleccionar els jugadors destacats.</div>`}
     </article>`;
   }).join('');
   document.querySelectorAll('[data-hl-pick]').forEach(b=>b.onclick=()=>{
@@ -302,6 +303,22 @@ function renderCoachPanel(){
     renderCoachPanel();
   });
   document.querySelectorAll('[data-hl-save]').forEach(b=>b.onclick=()=>saveHighlights(b.dataset.hlSave));
+  document.querySelectorAll('[data-res]').forEach(b=>b.onclick=()=>saveResult(b.dataset.resTeam,b.dataset.res));
+}
+async function saveResult(teamId,kind){
+  const ctx=state.coachContext.find(c=>String(c.real_team_id)===String(teamId)); if(!ctx) return;
+  const label=kind==='win'?'VICTÒRIA':kind==='loss'?'DERROTA':null;
+  const q=label?`Registrar ${label} per a ${ctx.real_team_name} a la jornada ${ctx.round_number}?\n\nEs pot canviar fins que l’administrador processi la jornada.`:`Esborrar el resultat de ${ctx.real_team_name}? També s’esborraran els destacats d’aquesta jornada.`;
+  if(!confirm(q)) return;
+  try{
+    const r=await rpc('set_team_round_result',{p_real_team_id:Number(teamId),p_result:kind==='clear'?null:kind});
+    const text=await r.text();
+    if(!r.ok){ let m=text; try{ m=JSON.parse(text).message||text; }catch{} throw new Error(m.replace(/^"|"$/g,'')); }
+    if(kind==='clear') delete state.hlSel[String(teamId)];
+    alert(kind==='clear'?'Resultat esborrat.':'✅ Resultat guardat. Ara pots triar els destacats.');
+    await loadData();
+    showSection('coachPanel');
+  }catch(e){ alert('⚠️ '+(e.message||e)+(/function|schema/i.test(String(e.message))?' (l’administrador ha d’executar el pas 51).':'')); }
 }
 
 function renderRules(){ $('budgetRule').textContent='💰 120 M€'; }
@@ -1607,7 +1624,7 @@ document.addEventListener('click',e=>{
 });
 setInterval(()=>{ if(document.visibilityState==='visible'){ loadBadges(); } },600000);
 
-const APP_VERSION=107; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
+const APP_VERSION=108; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
 
 /* ===== ANIMACIONS ===== */
 const reduceMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
