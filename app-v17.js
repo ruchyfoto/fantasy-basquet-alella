@@ -1624,7 +1624,7 @@ document.addEventListener('click',e=>{
 });
 setInterval(()=>{ if(document.visibilityState==='visible'){ loadBadges(); } },600000);
 
-const APP_VERSION=108; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
+const APP_VERSION=109; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
 
 /* ===== ANIMACIONS ===== */
 const reduceMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -2392,6 +2392,89 @@ document.addEventListener('click',e=>{
   else if(a==='toggle') fxToggle(); else if(a==='clear') fxClear();
 });
 /*FX-END*/
+/*BU-START*/
+const BU={rows:[],busy:false,people:null};
+const BU_STOP=new Set(['de','del','la','el','les','i','y','da','di','van','von','jpg','jpeg','png','heic','webp','img','foto','photo','dsc','copia','copy','edit','editada']);
+function buNorm(s){ return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(); }
+function buToks(s){ return buNorm(s).split(' ').filter(t=>t.length>=2&&!BU_STOP.has(t)); }
+function buPeople(){
+  if(BU.people) return BU.people;
+  const out=[];
+  (state.players||[]).filter(p=>p.is_active!==false).forEach(p=>out.push({key:'players:'+p.id,kind:'players',id:p.id,label:`${whoName(p)} · ${teamName(p.real_team_id)||'?'}`,name:buToks(p.name),sur:buToks(p.surname),team:buToks(teamName(p.real_team_id)||'').filter(t=>t.length>=3)}));
+  (state.coaches||[]).filter(c=>c.is_active!==false).forEach(c=>out.push({key:'coaches:'+c.id,kind:'coaches',id:c.id,label:`🧑‍🏫 ${whoName(c)}`,name:buToks(c.name),sur:buToks(c.surname),team:[]}));
+  return BU.people=out;
+}
+function buMatch(fileName,folder){
+  const ft=buToks(fileName.replace(/\.[^.]+$/,'')), fset=new Set(ft), dset=new Set(buToks(folder));
+  const scored=buPeople().map(x=>{
+    const all=[...x.name,...x.sur]; if(!all.length) return {x,sc:0};
+    const hits=all.filter(t=>fset.has(t)).length, sh=x.sur.length?x.sur.filter(t=>fset.has(t)).length:hits;
+    if(!hits||!sh) return {x,sc:0};
+    let sc=hits/all.length; if(sc<0.6) return {x,sc:0};
+    const extra=ft.filter(t=>!all.includes(t)&&!x.team.includes(t)&&!/^\d+$/.test(t)&&t.length>=3).length; sc-=Math.min(.2,extra*0.03);
+    if(x.team.some(t=>dset.has(t)||fset.has(t))) sc+=0.15;
+    return {x,sc};
+  }).filter(r=>r.sc>0).sort((a,b)=>b.sc-a.sc);
+  if(!scored.length) return {m:null,note:'No he trobat cap coincidència'};
+  if(scored[1]&&scored[1].sc>=scored[0].sc-0.05) return {m:null,note:'Dubtós: '+scored.slice(0,2).map(r=>r.x.label).join(' / ')};
+  return {m:scored[0].x.key,note:''};
+}
+function buOptions(sel){
+  const ppl=buPeople(), g=k=>ppl.filter(x=>x.kind===k).sort((a,b)=>a.label.localeCompare(b.label,'ca')).map(x=>`<option value="${x.key}"${x.key===sel?' selected':''}>${escapeHtml(x.label)}</option>`).join('');
+  return `<option value="">— no pujar —</option><optgroup label="Jugadors">${g('players')}</optgroup><optgroup label="Entrenadors">${g('coaches')}</optgroup>`;
+}
+function buRender(){
+  const box=$('buList'); if(!box) return;
+  const ppl=buPeople(), n=BU.rows.filter(r=>r.sel).length, dups=new Set(), seen=new Set();
+  BU.rows.forEach(r=>{ if(r.sel){ if(seen.has(r.sel)) dups.add(r.sel); seen.add(r.sel); } });
+  box.innerHTML=BU.rows.map((r,i)=>{
+    const lab=r.sel?(ppl.find(x=>x.key===r.sel)||{}).label:'';
+    return `<div class="bu-row${r.status==='ok'?' ok':r.status==='err'?' bad':''}" data-i="${i}"><img class="bu-th" src="${r.thumb||''}" alt=""><div class="bu-mid"><small title="${escapeHtml(r.path)}">${escapeHtml(r.file.name)}</small><select data-bu-sel="${i}" ${BU.busy?'disabled':''}>${r.sel?`<option value="${r.sel}" selected>${escapeHtml(lab)}</option><option value="">— no pujar —</option>`:`<option value="" selected>— no pujar —</option>`}</select><em>${r.status==='ok'?'✅ pujada':r.status==='err'?'⚠️ '+escapeHtml(r.err||''):r.status==='up'?'⏳ pujant…':(r.sel&&dups.has(r.sel)?'⚠️ aquest nom surt repetit: només es pujarà la primera':escapeHtml(r.note||''))}</em></div></div>`; }).join('');
+  const ok=BU.rows.filter(r=>r.status==='ok').length;
+  $('buSum').textContent=BU.rows.length?`${BU.rows.length} fotos · ${n} assignades · ${BU.rows.length-n} sense assignar${ok?` · ${ok} pujades`:''}`:'';
+  const up=$('buGo'); if(up) up.disabled=BU.busy||!n;
+}
+async function buThumb(file){
+  try{ const bm=await createImageBitmap(file), k=Math.min(1,96/Math.max(bm.width,bm.height)), c=document.createElement('canvas'); c.width=Math.max(1,Math.round(bm.width*k)); c.height=Math.max(1,Math.round(bm.height*k)); c.getContext('2d').drawImage(bm,0,0,c.width,c.height); if(bm.close) bm.close(); return c.toDataURL('image/jpeg',.6); }catch{ return ''; }
+}
+async function buAdd(files){
+  BU.people=null; const list=[...files].filter(f=>/^image\//.test(f.type)||/\.(jpe?g|png|webp|heic)$/i.test(f.name));
+  if(!list.length){ $('buMsg').textContent='No hi ha cap imatge.'; return; }
+  const start=BU.rows.length;
+  list.forEach(f=>{ const path=f.webkitRelativePath||f.name, folder=path.includes('/')?path.slice(0,path.lastIndexOf('/')):''; const m=buMatch(f.name,folder); BU.rows.push({file:f,path,sel:m.m,note:m.note,status:'',thumb:''}); });
+  $('buMsg').textContent=''; buRender();
+  for(let i=start;i<BU.rows.length;i++){ BU.rows[i].thumb=await buThumb(BU.rows[i].file); const im=document.querySelector(`.bu-row[data-i="${i}"] .bu-th`); if(im) im.src=BU.rows[i].thumb; }
+}
+async function buGo(){
+  if(BU.busy||!state.session) return;
+  const seen=new Set(), todo=BU.rows.filter(r=>{ if(!r.sel||r.status==='ok') return false; if(seen.has(r.sel)) return false; seen.add(r.sel); return true; });
+  if(!todo.length) return;
+  if(!confirm(`Pujar ${todo.length} fotos? Substituiran les fotos actuals d’aquestes persones.`)) return;
+  BU.busy=true; let ok=0, bad=0, done=0; buRender();
+  const work=async r=>{
+    const [kind,id]=r.sel.split(':'); r.status='up'; buRender();
+    try{
+      const blob=await compressImage(r.file,900), path=`${kind}/${id}-${Date.now()}.jpg`;
+      const up=await fetch(`${SUPABASE_URL}/storage/v1/object/fotos/${path}`,{method:'POST',headers:{...headers(),'Content-Type':'image/jpeg'},body:blob});
+      if(!up.ok) throw new Error('pujada '+up.status);
+      const url=`${SUPABASE_URL}/storage/v1/object/public/fotos/${path}`;
+      const q=await rpc('admin_set_photo',{p_kind:kind,p_id:Number(id),p_url:url}); if(!q.ok){ const t=await q.text(); let m=t; try{ m=JSON.parse(t).message||t; }catch{} throw new Error(m.slice(0,100)); }
+      r.status='ok'; ok++;
+    }catch(e){ r.status='err'; r.err=e.message||String(e); bad++; }
+    done++; $('buMsg').textContent=`Pujant… ${done}/${todo.length}`; buRender();
+  };
+  const q=[...todo]; await Promise.all([0,1].map(async()=>{ while(q.length){ await work(q.shift()); } }));
+  BU.busy=false; $('buMsg').textContent=`Fet: ${ok} fotos pujades${bad?`, ${bad} amb error (les pots reintentar amb “Pujar”)`:''}.`;
+  buRender(); try{ await loadData(); await loadAdminData(); }catch{} try{ fxAdminUi(); }catch{}
+}
+document.addEventListener('change',e=>{
+  const f=e.target.closest('#buFiles,#buFolder'); if(f){ buAdd(f.files); f.value=''; return; }
+  const s=e.target.closest('[data-bu-sel]'); if(s){ const r=BU.rows[Number(s.dataset.buSel)]; if(r){ r.sel=s.value||null; r.note=''; r.status=''; buRender(); } }
+});
+document.addEventListener('focusin',e=>{ const s=e.target.closest&&e.target.closest('[data-bu-sel]'); if(s&&!s.dataset.full){ const r=BU.rows[Number(s.dataset.buSel)]; s.innerHTML=buOptions(r&&r.sel); s.dataset.full='1'; } });
+document.addEventListener('click',e=>{ const b=e.target.closest('[data-bu]'); if(!b) return; if(b.dataset.bu==='go') buGo(); else if(b.dataset.bu==='clear'&&!BU.busy){ BU.rows=[]; $('buMsg').textContent=''; buRender(); } });
+/*BU-END*/
+
 
 /*NEWS-START*/
 const NEWS_ID='news-avatars-v100';
