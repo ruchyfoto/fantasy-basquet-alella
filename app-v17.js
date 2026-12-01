@@ -218,7 +218,7 @@ function renderClubs(){
     const st=ts[t.id]||{}, pj=Number(st.played||0), g=Number(st.wins||0), pop=st.teams?Math.round(100*Number(st.owners||0)/Number(st.teams)):null;
     const coaches=state.coachTeams.filter(r=>String(r.real_team_id)===String(t.id)).map(r=>({c:state.coaches.find(c=>String(c.id)===String(r.coach_id)),tid:r.real_team_id})).filter(o=>o.c);
     const players=state.players.filter(p=>String(p.real_team_id)===String(t.id)).sort((a,b)=>Number(a.shirt_number||999)-Number(b.shirt_number||999));
-    return `<article class="club-card"><div class="club-short">${escapeHtml(t.short_name||'')}</div><h3>${escapeHtml(t.name)}</h3>
+    return `<article class="club-card">${t.photo_url?`<img class="club-photo" src="${escapeHtml(t.photo_url)}" alt="Foto de ${escapeHtml(t.name)}" loading="lazy" decoding="async" onerror="this.remove()">`:''}<div class="club-short">${escapeHtml(t.short_name||'')}</div><h3>${escapeHtml(t.name)}</h3>
     <div class="club-stats"><div><small>Partits guanyats</small><b>${g}/${pj}</b><div class="st-bar"><i style="width:${pj?Math.round(100*g/pj):0}%"></i></div></div><div><small>Popularitat</small><b>${pop===null?'—':pop+'%'}</b><div class="st-bar"><i style="width:${pop||0}%"></i></div></div></div>
     ${(()=>{ const a=(state.attRank||{})[String(t.id)]; if(!a) return ''; const n=Object.keys(state.attRank).length; return a.scans>0?`<div class="club-att" style="margin:8px 0 2px;font-size:.92rem">🏟️ Afició: <b>${a.pos}${a.pos===1?'r':a.pos===2?'n':a.pos===3?'r':a.pos===4?'t':'è'}</b> de ${n} · ${a.scans} ${a.scans===1?'partit':'partits'}</div>`:`<div class="club-att" style="margin:8px 0 2px;font-size:.92rem">🏟️ Afició: <b>—</b> · encara cap partit</div>`; })()}
     <div class="club-sec">🧑‍🏫 Entrenadors</div><div class="chips">${coaches.map(o=>chip(`data-cid="${o.c.id}" data-ctid="${o.tid}"`,cph(o.c),'🧑‍🏫',coachName(o.c),'Entrenador')).join('')||'<small>Sense entrenadors</small>'}</div>
@@ -1624,7 +1624,7 @@ document.addEventListener('click',e=>{
 });
 setInterval(()=>{ if(document.visibilityState==='visible'){ loadBadges(); } },600000);
 
-const APP_VERSION=111; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
+const APP_VERSION=112; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
 
 /* ===== ANIMACIONS ===== */
 const reduceMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -2261,7 +2261,7 @@ function fxItems(){
   return out;
 }
 function fxPending(){ return fxItems().filter(x=>{ const c=state.fx.cut[x.k+':'+x.id]; return !c||c.s!==x.src; }); }
-function fxAdminUi(){ try{ const p=$('phPanel'); if(p&&p.open) phRender(); }catch{}
+function fxAdminUi(){ try{ const p=$('phPanel'); if(p&&p.open) phRender(); }catch{} try{ const p=$('tpPanel'); if(p&&p.open) tpRender(); }catch{}
   const st=$('fxState'); if(!st) return;
   const n=Object.keys(state.fx.cut).length, pend=fxPending().length;
   st.innerHTML=`Estat: <b>${state.fx.enabled?'🟢 Activat':'⚪ Desactivat'}</b> · retallades fetes: <b>${n}</b> · pendents: <b>${pend}</b>`;
@@ -2504,6 +2504,31 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('toggle',e=>{ if(e.target.id==='phPanel'&&e.target.open) phRender(); },true);
 /*PH-END*/
+/*TP-START*/
+function tpRender(){
+  const box=$('tpList'); if(!box) return;
+  box.innerHTML=(state.teams||[]).map(t=>`<div class="tp-row" data-tp="${t.id}"><div class="tp-th">${t.photo_url?`<img src="${escapeHtml(t.photo_url)}" alt="" loading="lazy">`:'<i>📷</i>'}</div><div class="tp-mid"><b>${escapeHtml(t.name)}</b><small class="tp-msg"></small><div class="card-actions"><label class="primary bu-file">${t.photo_url?'Canviar':'Pujar'} foto<input type="file" accept="image/*" data-tp-file="${t.id}" hidden></label>${t.photo_url?`<button type="button" class="secondary" data-tp-del="${t.id}">Treure</button>`:''}</div></div></div>`).join('');
+}
+async function tpSave(id,url){
+  const q=await rpc('admin_set_team_photo',{p_team_id:Number(id),p_url:url});
+  if(!q.ok){ const t=await q.text(); let m=t; try{ m=JSON.parse(t).message||t; }catch{} throw new Error(m.slice(0,120)); }
+}
+async function tpUpload(id,file){
+  const row=document.querySelector(`.tp-row[data-tp="${id}"] .tp-msg`); const say=m=>{ if(row) row.textContent=m; };
+  try{
+    say('Pujant…');
+    const blob=await compressImage(file,1600), path=`teams/${id}-${Date.now()}.jpg`;
+    const up=await fetch(`${SUPABASE_URL}/storage/v1/object/fotos/${path}`,{method:'POST',headers:{...headers(),'Content-Type':'image/jpeg'},body:blob});
+    if(!up.ok) throw new Error('pujada '+up.status);
+    await tpSave(id,`${SUPABASE_URL}/storage/v1/object/public/fotos/${path}`);
+    await loadData(); tpRender();
+  }catch(e){ say('Error: '+(e.message||e)+(/schema|column|function/i.test(e.message||'')?' (has executat el pas 54 al SQL Editor?)':'')); }
+}
+document.addEventListener('change',e=>{ const f=e.target.closest('[data-tp-file]'); if(f&&f.files[0]){ const file=f.files[0]; tpUpload(f.dataset.tpFile,file); f.value=''; } });
+document.addEventListener('click',async e=>{ const d=e.target.closest('[data-tp-del]'); if(!d) return; if(!confirm('Treure la foto d’aquest equip?')) return; try{ await tpSave(d.dataset.tpDel,''); await loadData(); tpRender(); }catch(err){ alert('Error: '+(err.message||err)); } });
+document.addEventListener('toggle',e=>{ if(e.target.id==='tpPanel'&&e.target.open) tpRender(); },true);
+/*TP-END*/
+
 
 
 
