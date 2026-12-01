@@ -1624,7 +1624,7 @@ document.addEventListener('click',e=>{
 });
 setInterval(()=>{ if(document.visibilityState==='visible'){ loadBadges(); } },600000);
 
-const APP_VERSION=110; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
+const APP_VERSION=111; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
 
 /* ===== ANIMACIONS ===== */
 const reduceMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -2261,7 +2261,7 @@ function fxItems(){
   return out;
 }
 function fxPending(){ return fxItems().filter(x=>{ const c=state.fx.cut[x.k+':'+x.id]; return !c||c.s!==x.src; }); }
-function fxAdminUi(){
+function fxAdminUi(){ try{ const p=$('phPanel'); if(p&&p.open) phRender(); }catch{}
   const st=$('fxState'); if(!st) return;
   const n=Object.keys(state.fx.cut).length, pend=fxPending().length;
   st.innerHTML=`Estat: <b>${state.fx.enabled?'🟢 Activat':'⚪ Desactivat'}</b> · retallades fetes: <b>${n}</b> · pendents: <b>${pend}</b>`;
@@ -2474,6 +2474,37 @@ document.addEventListener('change',e=>{
 document.addEventListener('focusin',e=>{ const s=e.target.closest&&e.target.closest('[data-bu-sel]'); if(s&&!s.dataset.full){ const r=BU.rows[Number(s.dataset.buSel)]; s.innerHTML=buOptions(r&&r.sel); s.dataset.full='1'; } });
 document.addEventListener('click',e=>{ const b=e.target.closest('[data-bu]'); if(!b) return; if(b.dataset.bu==='go') buGo(); else if(b.dataset.bu==='clear'&&!BU.busy){ BU.rows=[]; $('buMsg').textContent=''; buRender(); } });
 /*BU-END*/
+/*PH-START*/
+const PH={q:'',team:'',kind:'players',miss:false};
+function phItems(){
+  const pl=(state.players||[]).filter(p=>p.is_active!==false).map(p=>({kind:'players',id:p.id,name:whoName(p),team:teamName(p.real_team_id)||'',tid:String(p.real_team_id||''),src:(p.photo_url&&!/logo|placeholder/i.test(String(p.photo_url)))?p.photo_url:''}));
+  const co=(state.coaches||[]).filter(c=>c.is_active!==false).map(c=>({kind:'coaches',id:c.id,name:String(coachName(c)||whoName(c)||''),team:'Entrenador',tid:'',src:(c.photo_url&&String(c.photo_url).includes('/storage/v1/'))?c.photo_url:''}));
+  return {pl,co};
+}
+function phRender(){
+  const box=$('phGrid'); if(!box) return;
+  const {pl,co}=phItems();
+  const all=PH.kind==='players'?pl:co;
+  const sel=$('phTeam');
+  if(sel){ sel.style.display=PH.kind==='players'?'':'none'; if(!sel.dataset.ok||sel.dataset.n!==String((state.realTeams||state.teams||[]).length)){ const ts=[...new Map(pl.map(x=>[x.tid,x.team])).entries()].filter(x=>x[0]).sort((a,b)=>a[1].localeCompare(b[1],'ca')); sel.innerHTML='<option value="">Tots els equips</option>'+ts.map(([id,n])=>`<option value="${id}">${escapeHtml(n)}</option>`).join(''); sel.value=PH.team; sel.dataset.ok='1'; sel.dataset.n=String((state.realTeams||state.teams||[]).length); } }
+  const q=PH.q.trim().toLowerCase();
+  const list=all.filter(x=>(!q||x.name.toLowerCase().includes(q))&&(PH.kind!=='players'||!PH.team||x.tid===PH.team)&&(!PH.miss||!x.src)).sort((a,b)=>a.name.localeCompare(b.name,'ca'));
+  const withPh=all.filter(x=>x.src).length;
+  $('phSum').textContent=`${withPh} de ${all.length} amb foto · ${all.length-withPh} sense foto · es mostren ${list.length}`;
+  box.innerHTML=list.length?list.map(x=>`<button type="button" class="ph-t${x.src?'':' ph-miss'}" data-ph-kind="${x.kind}" data-ph-id="${x.id}" title="Reenquadrar / veure">${x.src?`<img src="${escapeHtml(x.src)}" alt="" loading="lazy" decoding="async" onerror="this.replaceWith(Object.assign(document.createElement('i'),{textContent:'⚠️'}))">`:'<i>📷</i>'}<span>${escapeHtml(x.name)}</span><small>${escapeHtml(x.team)}</small></button>`).join(''):'<p class="st-empty">Cap resultat.</p>';
+}
+document.addEventListener('input',e=>{ if(e.target.id==='phQ'){ PH.q=e.target.value; phRender(); } });
+document.addEventListener('change',e=>{
+  if(e.target.id==='phTeam'){ PH.team=e.target.value; phRender(); }
+  else if(e.target.id==='phMiss'){ PH.miss=e.target.checked; phRender(); }
+});
+document.addEventListener('click',e=>{
+  const k=e.target.closest('[data-ph-k]'); if(k){ PH.kind=k.dataset.phK; document.querySelectorAll('[data-ph-k]').forEach(b=>b.classList.toggle('primary',b===k)); document.querySelectorAll('[data-ph-k]').forEach(b=>b.classList.toggle('secondary',b!==k)); phRender(); return; }
+  const t=e.target.closest('[data-ph-id]'); if(t){ const src=t.querySelector('img'); if(!src) return alert('Aquesta persona encara no té foto. Pots pujar-la amb “Pujar fotos en bloc” o amb el botó 📷 de la gestió de jugadors.'); openCrop(t.dataset.phKind,Number(t.dataset.phId)); }
+});
+document.addEventListener('toggle',e=>{ if(e.target.id==='phPanel'&&e.target.open) phRender(); },true);
+/*PH-END*/
+
 
 
 /*NEWS-START*/
