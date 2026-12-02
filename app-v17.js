@@ -278,17 +278,26 @@ function renderCoachPanel(){
   }
   section.style.display='';
   state.hlSel=state.hlSel||{};
-  $('coachPanelSubtitle').textContent=`Hola ${state.coachContext[0].coach_name}. Registra el resultat del partit i, després, tria fins a 3 jugadors destacats per ordre d’importància: el 1r suma +7 punts, el 2n +5 i el 3r +3.`;
+  $('coachPanelSubtitle').textContent=`Hola ${state.coachContext[0].coach_name}. Registra el resultat del partit i, després, marca els jugadors que han jugat (només ells sumen punts; en pots afegir d’altres equips) i tria fins a 3 destacats per ordre d’importància: el 1r suma +7 punts, el 2n +5 i el 3r +3.`;
   $('coachPanelGrid').innerHTML=state.coachContext.map(ctx=>{
     const tid=String(ctx.real_team_id);
     if(!state.hlSel[tid]) state.hlSel[tid]=(ctx.highlighted_player_ids||[]).map(String);
     const sel=state.hlSel[tid];
-    const players=state.players.filter(p=>String(p.real_team_id)===tid);
+    const own=state.players.filter(p=>String(p.real_team_id)===tid&&p.is_active!==false).sort((a,b)=>Number(a.shirt_number||999)-Number(b.shirt_number||999));
+    state.rsSel=state.rsSel||{};
+    const rsSaved=(ctx.roster_player_ids||[]).length>0;
+    if(!state.rsSel[tid]) state.rsSel[tid]=(rsSaved?ctx.roster_player_ids:own.map(p=>p.id)).map(String);
+    const rs=state.rsSel[tid];
+    const players=rsSaved?ctx.roster_player_ids.map(id=>state.players.find(p=>String(p.id)===String(id))).filter(Boolean):own;
+    const guests=rs.map(id=>state.players.find(p=>String(p.id)===id)).filter(p=>p&&String(p.real_team_id)!==tid);
+    const rsChip=(p,g)=>`<button type="button" class="rs-chip${rs.includes(String(p.id))?' on':''}" data-rs-pick="${p.id}" data-rs-team="${tid}"><b>#${escapeHtml(String(p.shirt_number ?? '—').replace(/\.0$/,''))}</b> ${escapeHtml(p.name)} ${escapeHtml(p.surname||'')}${g?` <small>(${escapeHtml(teamName(p.real_team_id))})</small>`:''}</button>`;
+    const addOpts=state.teams.filter(t=>String(t.id)!==tid).map(t=>{ const ps=state.players.filter(p=>String(p.real_team_id)===String(t.id)&&p.is_active!==false&&!rs.includes(String(p.id))).sort((a,b)=>String(a.surname||a.name).localeCompare(String(b.surname||b.name),'ca')); return ps.length?`<optgroup label="${escapeHtml(t.name)}">${ps.map(p=>`<option value="${p.id}">${escapeHtml(p.name)} ${escapeHtml(p.surname||'')}</option>`).join('')}</optgroup>`:''; }).join('');
+    const rosterHtml=`<div class="rs-box"><b>👥 Qui ha jugat el partit?</b><p class="muted" style="margin:.2rem 0 .5rem">Només els jugadors marcats sumaran punts. Toca per treure els que no han jugat.${''}</p><div class="rs-list">${own.map(p=>rsChip(p,false)).join('')}${guests.map(p=>rsChip(p,true)).join('')}</div><select class="rs-add" data-rs-add="${tid}"><option value="">➕ Afegir un jugador d’un altre equip…</option>${addOpts}</select><button class="primary" data-rs-save="${tid}" ${rs.length?'':'disabled'}>Desar jugadors que han jugat (${rs.length})</button><small class="muted" style="display:block;margin-top:4px">${rsSaved?'✅ Llista desada.':'⚠️ Encara no desada: mentre no la desis, sumaran tots els jugadors de l’equip.'}</small></div>`;
     const saved=(ctx.highlighted_player_ids||[]).length;
     return `<article class="coach-team-panel card">
       <div class="coach-team-header"><div><span class="coach-label">EQUIP</span><h3>${escapeHtml(ctx.real_team_name)}</h3><p>${ctx.result==='win'?'🟢 Victòria':ctx.result==='loss'?'🔴 Derrota':'⏳ Resultat pendent'} · Jornada ${ctx.round_number}</p></div><div class="pill">${saved?`⭐ ${saved} destacat${saved>1?'s':''} desat${saved>1?'s':''}`:'Sense destacats'}</div></div>
       <div class="coach-result"><b>Resultat del partit</b><div class="coach-result-btns"><button type="button" class="res-win${ctx.result==='win'?' on':''}" data-res="win" data-res-team="${tid}">🟢 Victòria</button><button type="button" class="res-loss${ctx.result==='loss'?' on':''}" data-res="loss" data-res-team="${tid}">🔴 Derrota</button>${ctx.result?`<button type="button" class="res-clear" data-res="clear" data-res-team="${tid}">Esborrar</button>`:''}</div><small>Es pot canviar fins que l’administrador processi la jornada.</small></div>
-      ${ctx.result ? `<div class="coach-player-list">${players.map(p=>{
+      ${ctx.result ? `${rosterHtml}<b style="display:block;margin:.8rem 0 .3rem">⭐ Destacats</b><div class="coach-player-list">${players.map(p=>{
         const k=sel.indexOf(String(p.id));
         return `<button class="coach-player-option${k>=0?' selected':''}" data-hl-pick="${p.id}" data-hl-team="${tid}"><span class="coach-player-main"><b>#${escapeHtml(String(p.shirt_number ?? '—').replace(/\.0$/,''))}</b><span>${escapeHtml(p.name)} ${escapeHtml(p.surname||'')}</span></span><span>${k>=0?`${HL_MEDAL[k]} ${k+1}r · +${HL_PTS[k]}`:'Seleccionar'}</span></button>`;
       }).join('')}</div>
@@ -303,6 +312,9 @@ function renderCoachPanel(){
     renderCoachPanel();
   });
   document.querySelectorAll('[data-hl-save]').forEach(b=>b.onclick=()=>saveHighlights(b.dataset.hlSave));
+  document.querySelectorAll('[data-rs-pick]').forEach(b=>b.onclick=()=>{ const t=b.dataset.rsTeam, id=b.dataset.rsPick, a=state.rsSel[t]; const k=a.indexOf(id); if(k>=0) a.splice(k,1); else a.push(id); renderCoachPanel(); });
+  document.querySelectorAll('[data-rs-add]').forEach(sel=>sel.onchange=()=>{ if(!sel.value) return; const a=state.rsSel[sel.dataset.rsAdd]; if(!a.includes(sel.value)) a.push(sel.value); renderCoachPanel(); });
+  document.querySelectorAll('[data-rs-save]').forEach(b=>b.onclick=()=>saveRoster(b.dataset.rsSave));
   document.querySelectorAll('[data-res]').forEach(b=>b.onclick=()=>saveResult(b.dataset.resTeam,b.dataset.res));
 }
 async function saveResult(teamId,kind){
@@ -335,6 +347,20 @@ async function buyCoach(id,teamId){const c=state.coaches.find(x=>Number(x.id)===
 async function sellPlayer(id){if(!confirm('Vols vendre aquest jugador pel seu valor de mercat actual?'))return;await runRpc('sell_fantasy_asset',{p_fantasy_team_id:state.teamId,p_player_id:id,p_coach_id:null,p_coach_real_team_id:null,p_round_id:state.round?.id||null},'Jugador venut correctament.');}
 async function setCaptain(id){const p=state.players.find(x=>Number(x.id)===id);if(!p)return;if(state.rosterPlayers.find(x=>Number(x.player_id)===id)?.is_captain){return;}if(!confirm(`Fer ${p.name} ${p.surname||''} capità?`))return;await runRpc('set_fantasy_captain',{p_fantasy_team_id:state.teamId,p_player_id:id},'Capità actualitzat correctament.');}
 async function sellCoach(id,teamId){if(!confirm(`Vols vendre ${coachName(state.coaches.find(c=>Number(c.id)===id))} · ${teamName(teamId)}?`))return;await runRpc('sell_fantasy_asset',{p_fantasy_team_id:state.teamId,p_player_id:null,p_coach_id:id,p_coach_real_team_id:teamId,p_round_id:state.round?.id||null},'Entrenador venut correctament.');}
+async function saveRoster(teamId){
+  const ids=(state.rsSel?.[String(teamId)]||[]).map(Number); if(!ids.length) return;
+  const ctx=state.coachContext.find(c=>String(c.real_team_id)===String(teamId))||{};
+  const hl=(ctx.highlighted_player_ids||[]).length;
+  if(!confirm(`Desar la llista de jugadors que han jugat (${ids.length})?\n\nNomés ells sumaran punts.${hl?'\nEls destacats que no hagin jugat es treuran.':''}`)) return;
+  try{
+    const r=await rpc('set_team_round_roster',{p_real_team_id:Number(teamId),p_player_ids:ids});
+    const text=await r.text();
+    if(!r.ok){ let m=text; try{ m=JSON.parse(text).message||text; }catch{} throw new Error(m.replace(/^"|"$/g,'')); }
+    alert('✅ Llista desada. Ara pots triar els destacats entre els que han jugat.');
+    delete state.rsSel[String(teamId)]; delete state.hlSel[String(teamId)];
+    await loadData(); showSection('coachPanel');
+  }catch(e){ alert('⚠️ '+(e.message||e)+(/function|schema/i.test(String(e.message))?' (l’administrador ha d’executar el pas 55).':'')); }
+}
 async function saveHighlights(teamId){
   const ids=(state.hlSel?.[String(teamId)]||[]).map(Number);
   if(!ids.length) return;
@@ -382,6 +408,8 @@ async function loadCoachContext(){
     ]);
     for(const r of [teamsR,resR,highR,coachR]) if(!r.ok) throw new Error(await r.text());
     const teams=await teamsR.json(), results=await resR.json(), highlights=await highR.json(), coaches=await coachR.json();
+    let roster=[]; try{ const rsR=await api(`team_round_roster?round_id=eq.${round.id}&real_team_id=in.(${idList})&select=real_team_id,player_id`); if(rsR.ok) roster=await rsR.json(); }catch{}
+    const rosterByTeam={}; roster.forEach(x=>{ (rosterByTeam[String(x.real_team_id)]=rosterByTeam[String(x.real_team_id)]||[]).push(x.player_id); });
     const resultByTeam=Object.fromEntries(results.map(x=>[String(x.real_team_id),x.result]));
     const highlightByTeam={}; highlights.slice().sort((a,b)=>(a.pos||1)-(b.pos||1)).forEach(x=>{ (highlightByTeam[String(x.real_team_id)]=highlightByTeam[String(x.real_team_id)]||[]).push(x.player_id); });
     const teamById=Object.fromEntries(teams.map(x=>[String(x.id),x.name]));
@@ -392,7 +420,8 @@ async function loadCoachContext(){
       real_team_name:teamById[String(id)]||teamName(id),
       result:resultByTeam[String(id)]||null,
       round_number:round.round_number,
-      highlighted_player_ids:highlightByTeam[String(id)]||[]
+      highlighted_player_ids:highlightByTeam[String(id)]||[],
+      roster_player_ids:rosterByTeam[String(id)]||[]
     }));
     const tab=document.querySelector('.coach-tab'); if(tab) tab.style.display='inline-flex';
   }catch(e){
@@ -1624,7 +1653,7 @@ document.addEventListener('click',e=>{
 });
 setInterval(()=>{ if(document.visibilityState==='visible'){ loadBadges(); } },600000);
 
-const APP_VERSION=112; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
+const APP_VERSION=113; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
 
 /* ===== ANIMACIONS ===== */
 const reduceMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
