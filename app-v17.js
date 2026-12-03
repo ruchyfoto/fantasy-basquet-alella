@@ -1653,7 +1653,7 @@ document.addEventListener('click',e=>{
 });
 setInterval(()=>{ if(document.visibilityState==='visible'){ loadBadges(); } },600000);
 
-const APP_VERSION=113; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
+const APP_VERSION=114; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
 
 /* ===== ANIMACIONS ===== */
 const reduceMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -1737,6 +1737,7 @@ document.addEventListener('click',e=>{
 
 /*MG-START*/
 /* Minijocs: Llançaments lliures (només diversió: rècord i rànquing, sense punts del Fantasy) */
+var MGX={ord:{title:'📊 Ordena’ls',name:'Ordena’ls',dur:60,unit:'rondes perfectes',intro:'Veuràs 4 jugadors: toca’ls del que té MÉS valor de mercat al que en té MENYS. 1 minut: +3 per cada toc correcte i +10 per ronda perfecta. Les ratxes sumen extra!'},eq:{title:'🏟️ De quin equip?',name:'De quin equip?',dur:30,unit:'encerts',intro:'Veuràs la foto d’un jugador: endevina a quin equip del club juga. 30 segons: 10 punts per encert i les ratxes sumen extra!'},vf:{title:'✅ Vertader o fals',name:'Vertader o fals',dur:30,unit:'encerts',intro:'Et direm una frase sobre un jugador (equip, dorsal o valor): és vertadera o falsa? 30 segons: 10 punts per encert i les ratxes sumen extra!'},tap:{title:'🏀 Pilota ràpida',name:'Pilota ràpida',dur:30,unit:'pilotes agafades',intro:'Toca les pilotes 🏀 abans que desapareguin. Compte amb les targetes vermelles 🟥: et resten punts! 30 segons, i cada cop va més ràpid.'}};
 var MG={raf:0,run:null,tab:'play',best:null,game:'fts',bests:{}};
 function mgEnsureDom(){
   if($('mgModal')) return;
@@ -1746,19 +1747,20 @@ function mgEnsureDom(){
   <div class="mg-stage"><canvas id="mgCanvas" width="360" height="520"></canvas><div class="mg-who" id="mgWhoBox" style="display:none"></div><div class="mg-over" id="mgOver"><div><h3 id="mgTitle">Preparat?</h3><p id="mgMsg">Llisca el dit cap amunt per llançar. 30 segons: encerta tantes cistelles com puguis! Cada cistella val 2 punts i les ratxes sumen extra.</p><button class="primary" id="mgGo">Jugar</button></div></div></div></div>
   <div id="mgRank" style="display:none"><p class="st-empty">Carregant…</p></div></div>`;
   document.body.appendChild(m);
-  $('mgClose').onclick=mgClose; $('mgGo').onclick=mgStart; $('mgWhoBox').addEventListener('click',e=>{ const b=e.target.closest('[data-wo]'); if(b) return whoPick(b); const h=e.target.closest('[data-ho]'); if(h) return hlPick(h); const mc=e.target.closest('[data-mi]'); if(mc) memPick(mc); });
+  $('mgClose').onclick=mgClose; $('mgGo').onclick=mgStart; $('mgWhoBox').addEventListener('click',e=>{ const b=e.target.closest('[data-wo]'); if(b) return whoPick(b); const xo=e.target.closest('[data-oo]'); if(xo) return ordPick(xo); const xe=e.target.closest('[data-eo]'); if(xe) return eqPick(xe); const xv=e.target.closest('[data-vo]'); if(xv) return vfPick(xv); const xt=e.target.closest('[data-to]'); if(xt) return tapPick(xt); const h=e.target.closest('[data-ho]'); if(h) return hlPick(h); const mc=e.target.closest('[data-mi]'); if(mc) memPick(mc); });
   m.addEventListener('click',e=>{ if(e.target===m) mgClose(); const t=e.target.closest('[data-mgt]'); if(t) mgTab(t.dataset.mgt); });
   document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&m.style.display!=='none') mgClose(); });
   mgBind();
 }
 function mgOpen(game){
-  game=(game==='who'||game==='hl'||game==='mem')?game:'fts'; mgEnsureDom(); whoStop(); cancelAnimationFrame(MG.raf); MG.run=null; MG.game=game;
+  game=(game==='who'||game==='hl'||game==='mem'||MGX[game])?game:'fts'; mgEnsureDom(); whoStop(); cancelAnimationFrame(MG.raf); MG.run=null; MG.game=game;
   $('mgModal').style.display='flex'; document.body.style.overflow='hidden';
-  $('mgTopTitle').textContent=game==='who'?'🧑 Qui és?':game==='hl'?'⚖️ Més o menys':game==='mem'?'🃏 Memòria de cares':'🏀 Llançaments lliures';
+  $('mgTopTitle').textContent=MGX[game]?MGX[game].title:game==='who'?'🧑 Qui és?':game==='hl'?'⚖️ Més o menys':game==='mem'?'🃏 Memòria de cares':'🏀 Llançaments lliures';
   $('mgCanvas').style.visibility=game==='fts'?'':'hidden'; $('mgWhoBox').style.display=game==='fts'?'none':'flex'; $('mgWhoBox').innerHTML='';
-  $('mgTime').textContent=(game==='hl'||game==='mem')?60:30; $('mgScore').textContent=0; $('mgStreak').textContent=0; $('mgBest').textContent=MG.bests[game]??'–';
+  $('mgTime').textContent=MGX[game]?MGX[game].dur:(game==='hl'||game==='mem')?60:30; $('mgScore').textContent=0; $('mgStreak').textContent=0; $('mgBest').textContent=MG.bests[game]??'–';
   mgTab('play');
-  if(game==='who') mgShowOver('Qui és?','Només veuràs un tros de la foto: endevina el nom de cada jugador o entrenador del club. 30 segons: 10 punts per encert i les ratxes sumen extra!','Jugar');
+  if(MGX[game]) mgShowOver(MGX[game].name,MGX[game].intro,'Jugar');
+  else if(game==='who') mgShowOver('Qui és?','Només veuràs un tros de la foto: endevina el nom de cada jugador o entrenador del club. 30 segons: 10 punts per encert i les ratxes sumen extra!','Jugar');
   else if(game==='mem') mgShowOver('Memòria de cares','Gira les cartes i troba les parelles de fotos iguals. 1 minut: 10 punts per parella, +20 si acabes el taulell, i les ratxes sumen extra!','Jugar');
   else if(game==='hl') mgShowOver('Més o menys','Veuràs dos jugadors: toca el que té MÉS punts al Fantasy o MÉS valor de mercat. 1 minut: 10 punts per encert i les ratxes sumen extra!','Jugar');
   else { mgShowOver('Preparat?','Llisca el dit cap amunt per llançar. 30 segons: encerta tantes cistelles com puguis! Cada cistella val 2 punts i les ratxes sumen extra.','Jugar'); mgDraw(null); }
@@ -1789,6 +1791,10 @@ function mgStart(){
   if(MG.game==='who') return whoStart();
   if(MG.game==='hl') return hlStart();
   if(MG.game==='mem') return memStart();
+  if(MG.game==='ord') return ordStart();
+  if(MG.game==='eq') return eqStart();
+  if(MG.game==='vf') return vfStart();
+  if(MG.game==='tap') return tapStart();
   mgEnsureDom(); cancelAnimationFrame(MG.raf);
   $('mgOver').style.display='none';
   MG.run={t0:performance.now(),score:0,streak:0,ball:null,msg:'',msgT:0,last:performance.now(),ended:false,shots:0,makes:0,drag:null,hc:0,left:30,netT:-9};
@@ -1892,8 +1898,8 @@ function mgDraw(g,left){
   if(g&&!g.shots&&!g.ball&&left>28){ c.font='600 14px system-ui,sans-serif'; c.textAlign='center'; c.fillStyle='rgba(255,255,255,.95)'; c.fillText('⬆ Llisca cap amunt per llançar',180,505); }
 }
 async function mgFinish(g){
-  const gm=g.game==='who'?'who':g.game==='hl'?'hl':g.game==='mem'?'mem':'fts', sc=Math.min(gm==='fts'?150:400,g.score);
-  let msg=gm==='who'?`${g.makes} encerts de ${g.shots} fotos · ${sc} punts.`:gm==='hl'?`${g.makes} encerts de ${g.shots} comparacions · ${sc} punts.`:gm==='mem'?`${g.makes} parelles en ${g.shots} intents · ${sc} punts.`:`${g.makes} cistelles de ${g.shots} llançaments · ${sc} punts.`, title=sc>=(gm==='fts'?30:150)?'Increïble!':sc>=(gm==='fts'?15:70)?'Bona partida!':'Fi de la partida';
+  const gm=(MGX[g.game]||['who','hl','mem'].includes(g.game))?g.game:'fts', sc=Math.min(gm==='fts'?150:400,Math.max(0,g.score));
+  let msg=MGX[gm]?`${g.makes} ${MGX[gm].unit} · ${sc} punts.`:gm==='who'?`${g.makes} encerts de ${g.shots} fotos · ${sc} punts.`:gm==='hl'?`${g.makes} encerts de ${g.shots} comparacions · ${sc} punts.`:gm==='mem'?`${g.makes} parelles en ${g.shots} intents · ${sc} punts.`:`${g.makes} cistelles de ${g.shots} llançaments · ${sc} punts.`, title=sc>=(gm==='fts'?30:150)?'Increïble!':sc>=(gm==='fts'?15:70)?'Bona partida!':'Fi de la partida';
   mgShowOver(title,msg+' Desant…','Torna-hi');
   try{
     const r=await lgCall('submit_minigame_score',{p_game:gm,p_score:sc});
@@ -1903,14 +1909,14 @@ async function mgFinish(g){
   }catch(e){ mgShowOver(title,msg+' '+(/ràpid/i.test(e.message)?'Espera uns segons per desar la puntuació i torna a jugar.':'No s’ha pogut desar ('+e.message+').'),'Torna-hi'); }
 }
 async function mgHomeCard(){
-  for(const [gm,id] of [['fts','mgBestHome'],['who','mgBestWho'],['hl','mgBestHl'],['mem','mgBestMem']]){
+  for(const [gm,id] of [['fts','mgBestHome'],['who','mgBestWho'],['hl','mgBestHl'],['mem','mgBestMem'],['ord','mgBestOrd'],['eq','mgBestEq'],['vf','mgBestVf'],['tap','mgBestTap']]){
     const el=$(id); if(!el) continue;
     try{ const d=await lgCall('get_minigame_ranking',{p_game:gm}); const me=((d&&d.top)||[]).find(r=>r.me);
       if(me){ MG.bests[gm]=me.best; el.textContent=`El teu rècord: ${me.best} pts · posició ${me.pos}`; if(MG.game===gm){ const bb=$('mgBest'); if(bb) bb.textContent=me.best; } }
       else el.textContent='Encara no has jugat. A per la primera puntuació!'; }catch{ el.textContent='Només diversió: no suma punts al Fantasy.'; }
   }
 }
-function initMinigames(){ const mm=$('mgMemBtn'); if(mm&&!mm._mg){ mm._mg=1; mm.onclick=()=>mgOpen('mem'); } const h=$('mgHlBtn'); if(h&&!h._mg){ h._mg=1; h.onclick=()=>mgOpen('hl'); } const b=$('mgPlayBtn'), w=$('mgWhoBtn'); if(b&&!b._mg){ b._mg=1; b.onclick=()=>mgOpen('fts'); } if(w&&!w._mg){ w._mg=1; w.onclick=()=>mgOpen('who'); } mgHomeCard(); }
+function initMinigames(){ for(const [id,gm] of [['mgOrdBtn','ord'],['mgEqBtn','eq'],['mgVfBtn','vf'],['mgTapBtn','tap']]){ const x=$(id); if(x&&!x._mg){ x._mg=1; x.onclick=()=>mgOpen(gm); } } const mm=$('mgMemBtn'); if(mm&&!mm._mg){ mm._mg=1; mm.onclick=()=>mgOpen('mem'); } const h=$('mgHlBtn'); if(h&&!h._mg){ h._mg=1; h.onclick=()=>mgOpen('hl'); } const b=$('mgPlayBtn'), w=$('mgWhoBtn'); if(b&&!b._mg){ b._mg=1; b.onclick=()=>mgOpen('fts'); } if(w&&!w._mg){ w._mg=1; w.onclick=()=>mgOpen('who'); } mgHomeCard(); }
 /* ===== Joc "Qui és?" (foto → nom, 30 s) ===== */
 function whoName(x){ const t=s=>String(s||'').toLowerCase().replace(/(^|[\s'’-])(\p{L})/gu,(m,a,b)=>a+b.toUpperCase()).trim(); return (t(x.name)+' '+t(x.surname)).trim(); }
 function whoPool(){
@@ -2026,6 +2032,103 @@ function memPick(btn){
     MG.whoT=setTimeout(()=>{ if(MG.run!==g||g.ended) return; ba.classList.remove('open'); bb.classList.remove('open'); g.sel=[]; g.lock=false; },800);
   }
   $('mgScore').textContent=g.score; $('mgStreak').textContent=g.streak;
+}
+
+/* ===== Minijocs nous: Ordena'ls, De quin equip?, Vertader o fals, Pilota ràpida ===== */
+function xPlayers(){ return (state.players||[]).filter(p=>p.is_active!==false&&p.photo_url&&String(p.photo_url).trim().length>4&&!/logo|placeholder/i.test(String(p.photo_url))).map(p=>({id:p.id,name:whoName(p),photo:p.photo_url,tid:p.real_team_id,team:teamName(p.real_team_id)||'',val:Number(p.current_value),num:p.shirt_number===null||p.shirt_number===undefined||p.shirt_number===''?null:Math.round(Number(p.shirt_number))})).filter(x=>x.name&&x.team); }
+function xNo(msg){ MG.run=null; mgShowOver('Encara no es pot jugar',msg||'Falten dades de jugadors per fer aquest joc.','Torna-ho a provar'); }
+function xBegin(game,extra){ mgEnsureDom(); whoStop(); $('mgOver').style.display='none'; const g=Object.assign({game,dur:MGX[game].dur,score:0,streak:0,makes:0,shots:0,t0:performance.now(),ended:false,lock:false,cur:null},extra||{}); MG.run=g; $('mgScore').textContent=0; $('mgStreak').textContent=0; $('mgTime').textContent=g.dur; return g; }
+function xHud(g){ $('mgScore').textContent=Math.max(0,g.score); $('mgStreak').textContent=g.streak; }
+function xBonus(g){ return 10+Math.min(5,g.streak-1); }
+/* --- Ordena'ls --- */
+function ordStart(){
+  const pool=xPlayers().filter(x=>Number.isFinite(x.val)&&x.val>0);
+  if(pool.length<8||new Set(pool.map(x=>x.val)).size<5) return xNo();
+  const g=xBegin('ord',{pool}); g.timer=setInterval(()=>whoTick(g),200); ordNext(g);
+}
+function ordNext(g){
+  if(MG.run!==g||g.ended) return;
+  const sh=whoShuffle(g.pool.slice()), items=[]; for(const p of sh){ if(!items.some(i=>i.val===p.val)) items.push(p); if(items.length===4) break; }
+  if(items.length<4) return xNo();
+  g.cur={items,sorted:items.slice().sort((a,b)=>b.val-a.val),k:0,done:new Set()}; g.lock=false;
+  $('mgWhoBox').innerHTML=`<div class="who-q">Toca’ls del MÉS al MENYS valor</div><div class="hl-pair ord-grid">${items.map((o,i)=>`<button type="button" class="hl-c" data-oo="${i}"><span class="hl-ph"><img src="${escapeHtml(o.photo)}" alt="" onerror="this.onerror=null;this.src='logo.png'"></span><b>${escapeHtml(o.name)}</b><small>${escapeHtml(o.team)}</small><em class="hl-v">&nbsp;</em></button>`).join('')}</div><div class="who-pop" id="whoPop"></div>`;
+}
+function ordPick(btn){
+  const g=MG.run; if(!g||g.game!=='ord'||g.lock||g.ended||!g.cur) return; const c=g.cur, i=Number(btn.dataset.oo); if(c.done.has(i)) return; const o=c.items[i], pop=$('whoPop');
+  const show=b=>{ const k=Number(b.dataset.oo); b.querySelector('.hl-v').textContent=money(c.items[k].val); };
+  if(o.id===c.sorted[c.k].id){
+    c.done.add(i); c.k++; g.score+=3; btn.classList.add('ok'); show(btn); btn.querySelector('.hl-v').textContent=c.k+'r · '+money(o.val);
+    if(c.k>=4){ g.lock=true; g.shots++; g.makes++; g.streak++; const pts=xBonus(g); g.score+=pts; if(pop) pop.textContent='+'+(pts+12)+(g.streak>=3?' 🔥':''); MG.whoT=setTimeout(()=>ordNext(g),1100); }
+    else if(pop) pop.textContent='+3';
+  } else {
+    g.lock=true; g.shots++; g.streak=0; btn.classList.add('bad'); $('mgWhoBox').querySelectorAll('[data-oo]').forEach(show); if(pop) pop.textContent='Ordre correcte: '+c.sorted.map(x=>x.name.split(' ')[0]).join(' › '); MG.whoT=setTimeout(()=>ordNext(g),2600);
+  }
+  xHud(g);
+}
+/* --- De quin equip? --- */
+function eqStart(){
+  const pool=xPlayers(); if(pool.length<8||new Set(pool.map(x=>x.tid)).size<4) return xNo();
+  const g=xBegin('eq',{pool,order:whoShuffle(pool.slice()),i:0,teams:[...new Map(pool.map(x=>[String(x.tid),x.team])).values()]}); g.timer=setInterval(()=>whoTick(g),200); eqNext(g);
+}
+function eqNext(g){
+  if(MG.run!==g||g.ended) return;
+  const q=g.order[g.i++%g.order.length], dis=whoShuffle(g.teams.filter(t=>t!==q.team)).slice(0,3), opts=whoShuffle([q.team].concat(dis));
+  g.cur={q,opts}; g.lock=false;
+  $('mgWhoBox').innerHTML=`<div class="who-q">A quin equip juga?</div><div class="eq-ph"><span class="hl-ph" style="width:min(60vw,190px)"><img src="${escapeHtml(q.photo)}" alt="" onerror="this.onerror=null;this.src='logo.png'"></span><b>${escapeHtml(q.name)}</b></div><div class="who-pop" id="whoPop"></div><div class="who-opts">${opts.map((o,i)=>`<button type="button" data-eo="${i}">${escapeHtml(o)}</button>`).join('')}</div>`;
+}
+function eqPick(btn){
+  const g=MG.run; if(!g||g.game!=='eq'||g.lock||g.ended||!g.cur) return; g.lock=true; g.shots++;
+  const i=Number(btn.dataset.eo), ok=g.cur.opts[i]===g.cur.q.team, pop=$('whoPop');
+  if(ok){ g.streak++; const pts=xBonus(g); g.score+=pts; g.makes++; btn.classList.add('ok'); if(pop) pop.textContent='+'+pts+(g.streak>=3?' 🔥':''); }
+  else { g.streak=0; btn.classList.add('bad'); const k=g.cur.opts.indexOf(g.cur.q.team), c=$('mgWhoBox').querySelector(`[data-eo="${k}"]`); if(c) c.classList.add('ok'); if(pop) pop.textContent='Juga a '+g.cur.q.team; }
+  xHud(g); MG.whoT=setTimeout(()=>eqNext(g),ok?450:1300);
+}
+/* --- Vertader o fals --- */
+function vfStart(){
+  const pool=xPlayers(); if(pool.length<8||new Set(pool.map(x=>x.tid)).size<3) return xNo();
+  const g=xBegin('vf',{pool,teams:[...new Map(pool.map(x=>[String(x.tid),x.team])).values()]}); g.timer=setInterval(()=>whoTick(g),200); vfNext(g);
+}
+function vfNext(g){
+  if(MG.run!==g||g.ended) return;
+  const p=g.pool[Math.floor(Math.random()*g.pool.length)], truth=Math.random()<.5, kinds=['team','val']; if(p.num!==null&&p.num>=0) kinds.push('num','num');
+  const kind=kinds[Math.floor(Math.random()*kinds.length)]; let text,real;
+  if(kind==='team'){ const t=truth?p.team:whoShuffle(g.teams.filter(x=>x!==p.team))[0]; text=`${p.name} juga a ${t}.`; real=`Juga a ${p.team}`; }
+  else if(kind==='num'){ let n=p.num; if(!truth){ do{ n=Math.max(0,Math.min(99,p.num+(Math.random()<.5?-1:1)*(1+Math.floor(Math.random()*8)))); }while(n===p.num); } text=`${p.name} porta el dorsal #${n}.`; real=`Porta el #${p.num}`; }
+  else { const v=Math.round(p.val*10)/10; const th=truth?Math.max(0.1,Math.round(p.val*(0.6+Math.random()*0.3)*10)/10):Math.round(p.val*(1.1+Math.random()*0.3)*10)/10; if(!Number.isFinite(v)||th===v||!Number.isFinite(th)) return vfNext(g); text=`El valor de ${p.name} és superior a ${money(th)}.`; real=`Val ${money(p.val)}`; }
+  g.cur={truth,real}; g.lock=false;
+  $('mgWhoBox').innerHTML=`<div class="who-q">Vertader o fals?</div><div class="eq-ph"><span class="hl-ph" style="width:min(50vw,150px)"><img src="${escapeHtml(p.photo)}" alt="" onerror="this.onerror=null;this.src='logo.png'"></span><p class="vf-t">${escapeHtml(text)}</p></div><div class="who-pop" id="whoPop"></div><div class="who-opts"><button type="button" data-vo="1">✅ Vertader</button><button type="button" data-vo="0">❌ Fals</button></div>`;
+}
+function vfPick(btn){
+  const g=MG.run; if(!g||g.game!=='vf'||g.lock||g.ended||!g.cur) return; g.lock=true; g.shots++;
+  const ans=btn.dataset.vo==='1', ok=ans===g.cur.truth, pop=$('whoPop');
+  if(ok){ g.streak++; const pts=xBonus(g); g.score+=pts; g.makes++; btn.classList.add('ok'); if(pop) pop.textContent='+'+pts+(g.streak>=3?' 🔥':''); }
+  else { g.streak=0; btn.classList.add('bad'); if(pop) pop.textContent=(g.cur.truth?'Era vertader':'Era fals')+' · '+g.cur.real; }
+  xHud(g); MG.whoT=setTimeout(()=>vfNext(g),ok?450:1500);
+}
+/* --- Pilota ràpida --- */
+function tapStart(){
+  const g=xBegin('tap',{cells:Array(12).fill(null),next:0});
+  $('mgWhoBox').innerHTML=`<div class="who-q">Toca les 🏀! Evita les 🟥</div><div class="tap-grid">${Array.from({length:12},(_,i)=>`<button type="button" class="tap-c" data-to="${i}" aria-label="Casella ${i+1}"></button>`).join('')}</div><div class="who-pop" id="whoPop"></div>`;
+  g.t0=performance.now(); g.timer=setInterval(()=>tapTick(g),100);
+}
+function tapPaint(i,c){ const b=$('mgWhoBox').querySelector(`[data-to="${i}"]`); if(!b) return; b.className='tap-c'+(c?(c.type==='ball'?' ball':' foul'):''); b.textContent=c?(c.type==='ball'?'🏀':'🟥'):''; }
+function tapTick(g){
+  if(MG.run!==g) return clearInterval(g.timer);
+  const now=performance.now(), el=(now-g.t0)/1000;
+  g.cells.forEach((c,i)=>{ if(c&&now>c.exp){ if(c.type==='ball'){ g.streak=0; xHud(g); } g.cells[i]=null; tapPaint(i,null); } });
+  if(!g.ended&&now>=g.next&&el<g.dur){
+    const free=g.cells.map((c,i)=>c?-1:i).filter(i=>i>=0);
+    if(free.length){ const i=free[Math.floor(Math.random()*free.length)], type=Math.random()<.8?'ball':'foul'; g.cells[i]={type,exp:now+Math.max(700,1100-el*10)}; if(type==='ball') g.shots++; tapPaint(i,g.cells[i]); }
+    g.next=now+Math.max(650,900-el*8);
+  }
+  whoTick(g);
+}
+function tapPick(btn){
+  const g=MG.run; if(!g||g.game!=='tap'||g.ended) return; const i=Number(btn.dataset.to), c=g.cells[i]; if(!c) return; const pop=$('whoPop');
+  g.cells[i]=null; tapPaint(i,null);
+  if(c.type==='ball'){ g.streak++; g.makes++; const pts=5+Math.min(3,g.streak-1); g.score+=pts; if(pop) pop.textContent='+'+pts+(g.streak>=4?' 🔥':''); }
+  else { g.streak=0; g.score=Math.max(0,g.score-8); if(pop) pop.textContent='−8 🟥'; }
+  xHud(g);
 }
 /*MG-END*/
 
