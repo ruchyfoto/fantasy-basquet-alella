@@ -76,6 +76,7 @@ async function login(){
 }
 
 function logout(){
+  state.admin=false; clearAdminHighlights();
   _isClub=null;
   try{ pushDetach(); }catch(e){}
   try{ botHide(); }catch(e){}
@@ -545,9 +546,91 @@ async function adminReset(){
 }
 async function loadAdminData(){
   if(!state.admin)return;
+  if($('adminHighlights')?.open) loadAdminHighlightHistory();
   $('adminRoundLabel').textContent=state.round?`Jornada ${state.round.round_number}`:'—';
   $('adminResults').innerHTML=state.teams.map(t=>`<div class="admin-result-row"><span>${escapeHtml(t.name)}</span><select data-admin-team="${t.id}"><option value="win">Victòria</option><option value="loss">Derrota</option><option value="">Sense resultat</option></select></div>`).join('');
   if(state.round){const r=await api(`team_round_results?round_id=eq.${state.round.id}&select=real_team_id,result`);const rows=r.ok?await r.json():[];const map=new Map(rows.map(x=>[String(x.real_team_id),x.result]));document.querySelectorAll('[data-admin-team]').forEach(s=>s.value=map.get(s.dataset.adminTeam)||'');}
+}
+// La selecció del cos tècnic pot canviar abans de processar la jornada.
+// L'historial de puntuació és la font dels destacats definitius.
+let highlightReadId=0, highlightCopyText='';
+function clearAdminHighlights(){
+  highlightReadId++; highlightCopyText='';
+  const panel=$('adminHighlights'); if(!panel) return;
+  panel.open=false;
+  $('adminHighlightsRound').replaceChildren();
+  $('adminHighlightsRound').disabled=true;
+  $('adminHighlightsCopy').disabled=true;
+  $('adminHighlightsStatus').textContent='';
+  $('adminHighlightsList').replaceChildren();
+}
+function initAdminHighlights(){
+  const panel=$('adminHighlights'); if(!panel) return;
+  panel.addEventListener('toggle',()=>{ if(panel.open) loadAdminHighlightHistory(); });
+  $('adminHighlightsRound').onchange=()=>loadAdminHighlightHistory(false);
+  $('adminHighlightsRefresh').onclick=()=>loadAdminHighlightHistory();
+  $('adminHighlightsCopy').onclick=async()=>{
+    if(!state.admin||!state.session||!highlightCopyText) return;
+    const id=highlightReadId, status=$('adminHighlightsStatus');
+    try{
+      await navigator.clipboard.writeText(highlightCopyText);
+      if(id===highlightReadId) status.textContent='Text copiat. Ja el pots enganxar a Instagram.';
+    }catch{
+      if(id===highlightReadId) status.textContent='No s’ha pogut copiar el text. Pots seleccionar els noms de la llista i copiar-los manualment.';
+    }
+  };
+}
+async function readAdminHighlightPages(path, isCurrent){
+  const rows=[], limit=200;
+  for(let offset=0; isCurrent(); offset+=limit){
+    const response=await api(`${path}&limit=${limit}&offset=${offset}`);
+    if(!response.ok) throw new Error('No s’han pogut llegir les dades.');
+    const page=await response.json();
+    if(!Array.isArray(page)) throw new Error('Resposta inesperada.');
+    rows.push(...page);
+    if(page.length<limit) break;
+  }
+  return rows;
+}
+async function loadAdminHighlightHistory(refreshRounds=true){
+  const panel=$('adminHighlights');
+  if(!state.admin||!state.session||!panel?.open) return;
+  const id=++highlightReadId;
+  const isCurrent=()=>id===highlightReadId&&state.admin&&state.session&&panel.open;
+  const round=$('adminHighlightsRound'), status=$('adminHighlightsStatus');
+  const list=$('adminHighlightsList'), copy=$('adminHighlightsCopy');
+  highlightCopyText=''; copy.disabled=true; list.replaceChildren();
+  status.textContent='Carregant l’historial…';
+  if(refreshRounds) round.disabled=true;
+  try{
+    if(refreshRounds){
+      const key=round.selectedIndex>0?round.value:'';
+      const rounds=await readAdminHighlightPages('fantasy_rounds?select=id,round_number,player_round_history!inner(player_id)&player_round_history.limit=1&order=round_number.desc,id.desc',isCurrent);
+      if(!isCurrent()) return;
+      round.replaceChildren(...rounds.map(r=>new Option(`Jornada ${r.round_number}`,r.id)));
+      if(rounds.some(r=>String(r.id)===key)) round.value=key;
+      round.disabled=!rounds.length;
+    }
+    if(!round.value){ status.textContent='Encara no hi ha cap jornada processada.'; return; }
+    const heading=round.selectedOptions[0].textContent;
+    // Usem l’equip d’aquella jornada, no l’equip actual del jugador.
+    const rows=await readAdminHighlightPages(`player_round_history?round_id=eq.${encodeURIComponent(round.value)}&is_highlighted=eq.true&select=real_team_id,player_id,highlight_points,players(name,surname),real_teams(name)&order=real_team_id.asc,highlight_points.desc,player_id.asc`,isCurrent);
+    if(!isCurrent()) return;
+    if(!rows.length){ status.textContent='No hi ha destacats registrats en aquesta jornada.'; return; }
+    const teams=new Map();
+    for(const row of rows){
+      if(!teams.has(row.real_team_id)) teams.set(row.real_team_id,{name:row.real_teams?.name||'Equip desconegut',players:[]});
+      const name=[row.players?.name,row.players?.surname].filter(Boolean).join(' ')||'Nom no disponible';
+      teams.get(row.real_team_id).players.push({name,points:Number(row.highlight_points)||0});
+    }
+    const groups=[...teams.values()].sort((a,b)=>a.name.localeCompare(b.name,'ca',{numeric:true}));
+    list.innerHTML=groups.map(g=>`<section class="admin-highlights-team"><h4>${escapeHtml(g.name)}</h4><ol>${g.players.map(p=>`<li><span>${escapeHtml(p.name)}</span> <b>${p.points>0?`+${p.points}`:p.points} punts</b></li>`).join('')}</ol></section>`).join('');
+    highlightCopyText=[`⭐ Destacats · ${heading}`,...groups.map(g=>`${g.name}\n${g.players.map((p,i)=>`${i+1}. ${p.name}`).join('\n')}`)].join('\n\n');
+    copy.disabled=false;
+    status.textContent=`${rows.length} ${rows.length===1?'destacat':'destacats'} · ${groups.length} ${groups.length===1?'equip':'equips'}`;
+  }catch{
+    if(isCurrent()) status.textContent='No s’ha pogut carregar l’historial. Torna-ho a provar amb «Actualitza».';
+  }
 }
 async function saveAdminResults(){
   if(!state.admin||!state.round)return;
@@ -671,6 +754,7 @@ function init(){
   $('marketCompact').addEventListener('click',e=>{ state.marketCompact=!state.marketCompact; e.currentTarget.setAttribute('aria-pressed',String(state.marketCompact)); e.currentTarget.textContent=state.marketCompact?'Vista amb fotos':'Vista compacta'; renderMarket(); });
   $('loginBtn').onclick=login; $('signupBtn').onclick=signup; $('logoutBtn').onclick=logout;
   const authGate=$('authGate'); if(authGate) authGate.addEventListener('keydown',ev=>{ if(ev.key!=='Enter'||ev.isComposing) return; const t=ev.target; if(!t||t.tagName!=='INPUT'||t.type==='checkbox') return; const map={loginForm:'loginBtn',signupForm:'signupBtn',recoverForm:'recoverBtn',newPassForm:'newPassBtn'}; for(const f in map){ const form=$(f); if(form&&form.contains(t)){ ev.preventDefault(); const b=$(map[f]); if(b&&!b.disabled) b.click(); return; } } });
+  initAdminHighlights();
   $('adminUnlock').onclick=adminReset; $('adminSaveResults').onclick=saveAdminResults; $('adminProcessRound').onclick=processCurrentRound; $('adminNewRound').onclick=createNextRound; $('adminRollbackRound').onclick=rollbackLastRound; $('adminResetRounds').onclick=resetRounds;
   let clicks=0, timer=null; $('logoSecret').addEventListener('click',()=>{clicks++;clearTimeout(timer);timer=setTimeout(()=>clicks=0,1200);if(clicks>=5){clicks=0;openAdmin();}});
   const saved=localStorage.getItem('fantasySession');

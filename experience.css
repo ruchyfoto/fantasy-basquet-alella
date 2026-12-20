@@ -62,3 +62,21 @@ nav.tabs .tab span.tab-icon{font-size:inherit;font-weight:inherit;line-height:1}
 .more-nav .tab-icon{margin-inline-end:.45em}
 #moreTab span{display:block}
 #cdCard{scroll-margin-top:75px}
+
+/* Historial de destacats (Administració) */
+.admin-highlights{margin-bottom:14px}
+.admin-highlights summary{cursor:pointer;font-size:1.1rem;font-weight:800;padding:4px 0}
+.admin-highlights p{margin:.55rem 0;font-size:.9rem}
+.admin-highlights-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.admin-highlights-tools label{font-weight:700}
+.admin-highlights-tools select,.admin-highlights-tools button{font:inherit;min-height:44px;max-width:100%}
+.admin-highlights-tools select{background:#fff;color:#17332a;border:1px solid #849689;border-radius:10px;padding:6px 10px}
+.admin-highlights-tools button{font-weight:700}
+.admin-highlights-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:9px}
+.admin-highlights-team{padding:10px 12px;border:1px solid #bacfc2;border-radius:10px;background:#f0f7f2;color:#16362a;overflow-wrap:anywhere}
+.admin-highlights-team h4{margin:0 0 6px;font-size:1rem}
+.admin-highlights-team ol{margin:0;padding-inline-start:1.25em}
+.admin-highlights-team li{padding:3px 0;font-size:.88rem}
+.admin-highlights-team li b{white-space:nowrap;margin-inline-start:4px;color:#215d42;font-size:.78rem}
+body.dark .admin-highlights-tools select,body.dark .admin-highlights-team{background:#113625;color:#eefaf0;border-color:#547765}
+body.dark .admin-highlights-team li b{color:#b9e2c7}
