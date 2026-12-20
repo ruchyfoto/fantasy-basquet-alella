@@ -1,6 +1,6 @@
 // Service worker: notificacions push + còpia local de la pàgina per obrir-la sense connexió
-const CACHE = 'fantasy-alella-v3';
-const SHELL = ['./', 'index.html', 'styles.css?v=17', 'experience.css?v=1', 'config.js?v=17', 'app-v17.js?v=115', 'logo.png', 'icon-192.png'];
+const CACHE = 'fantasy-alella-v4';
+const SHELL = ['./', 'index.html', 'styles.css?v=17', 'experience.css?v=2', 'config.js?v=17', 'app-v17.js?v=116', 'logo.png', 'icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));

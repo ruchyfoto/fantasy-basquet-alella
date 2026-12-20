@@ -646,7 +646,11 @@ function initMoreNav(){
     if(!panel.hidden) return closeMoreNav(true);
     const menu=[...document.querySelectorAll('nav [data-more-tab]')].filter(t=>t.style.display!=='none');
     panel.replaceChildren(...menu.map(t=>{
-      const b=document.createElement('button'); b.type='button'; b.textContent=t.querySelector('span')?.textContent.trim()||t.textContent.trim();
+      const b=document.createElement('button'); b.type='button';
+      const label=t.querySelector('span')?.textContent.trim()||t.textContent.trim();
+      const symbol=t.firstChild?.nodeType===Node.TEXT_NODE?t.firstChild.textContent.trim():'';
+      if(symbol){ const icon=document.createElement('span'); icon.className='tab-icon'; icon.setAttribute('aria-hidden','true'); icon.textContent=symbol; b.append(icon); }
+      b.append(label);
       if(t.classList.contains('active')) b.setAttribute('aria-current','page');
       b.onclick=()=>showSection(t.dataset.section); return b;
     }));
@@ -1812,7 +1816,7 @@ document.addEventListener('click',e=>{
 });
 setInterval(()=>{ if(document.visibilityState==='visible'){ loadBadges(); } },600000);
 
-const APP_VERSION=114; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
+const APP_VERSION=116; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
 
 /* ===== ANIMACIONS ===== */
 const reduceMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
