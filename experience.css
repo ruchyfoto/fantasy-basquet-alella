@@ -1,0 +1,62 @@
+/* Mobile navigation and Fantasy usability improvements. Loaded after the original theme. */
+#moreTab,.more-nav[hidden]{display:none!important}
+.pcard .acts button.secondary,.bench-card button.secondary{background:#ffe0be!important;color:#23342a!important;border:1px solid #ffc58f!important;box-shadow:none}
+.pcard .acts button.secondary:disabled,.bench-card button.secondary:disabled{background:#c8d4ca!important;color:#35463d!important;border-color:#c8d4ca!important;opacity:.75}
+#moreTab:focus-visible,.more-nav button:focus-visible,nav.tabs .tab:focus-visible{outline:2px solid #ffc388;outline-offset:-3px}
+@media (max-width:760px){
+  nav.tabs{display:grid!important;grid-template-columns:repeat(5,minmax(0,1fr));overflow:visible!important}
+  nav.tabs .tab[data-more-tab]{display:none!important}
+  nav.tabs .tab,nav.tabs #moreTab{min-width:0;min-height:44px;width:100%;display:flex!important;flex-direction:column;justify-content:center;align-items:center;gap:3px;font:inherit;font-size:20px;line-height:1;color:#d1dfd4!important;background:transparent!important;border:0!important;border-radius:12px;padding:6px 0!important;cursor:pointer}
+  nav.tabs .tab span,#moreTab span{font-size:clamp(9px,2.45vw,12px);font-weight:800;letter-spacing:0}
+  nav.tabs .tab.active,nav.tabs #moreTab.active,nav.tabs #moreTab[aria-expanded=true]{background:rgba(232,118,44,.23)!important;color:white!important;box-shadow:inset 0 -3px #e8762c}
+  .more-nav:not([hidden]){position:fixed;z-index:51;right:max(8px,env(safe-area-inset-right));bottom:calc(66px + env(safe-area-inset-bottom));display:grid;gap:4px;padding:6px;min-width:158px;max-width:calc(100vw - 16px);background:#092a1e;border:1px solid #526e5e;border-radius:14px;box-shadow:0 8px 28px #0008}
+  .more-nav button{background:transparent;border:0;border-radius:9px;color:#fff;cursor:pointer;padding:9px 10px;min-height:42px;text-align:left;font:inherit;font-weight:700}
+  .more-nav button:hover,.more-nav button[aria-current=page]{background:#3b3f2b;color:#ffe0be}
+}
+#market .market-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10.5rem),1fr));align-items:stretch}
+#market .market-tools>*{min-width:0;width:100%;min-height:43px}
+#market select,#histWeek{font:inherit;padding:9px;border-radius:10px;border:1px solid #849689;background:#fff;color:#17332a}
+#marketCompact[aria-pressed=true]{box-shadow:inset 0 -3px #a74714}
+.market-info{font-size:.9rem;line-height:1.45;margin:.5rem 0;color:var(--cc,#1b3028)}
+#marketFormInfo{margin-bottom:12px}
+#marketGrid .card-actions{display:flex;flex-direction:column;align-items:stretch;padding:9px 10px;gap:5px}
+#marketGrid .mk-action-row{display:flex;flex-wrap:wrap;gap:5px}
+#marketGrid .mk-action-row button{min-height:38px;flex:1 1 auto;font-size:.79rem;font-weight:750}
+#marketGrid .mk-action-row button:disabled{background:#dbe4de!important;color:#293d32!important;border:1px solid #b9c9bf!important;opacity:1!important;cursor:not-allowed;pointer-events:auto!important}
+#marketGrid .mk-reason{display:block;line-height:1.3;text-align:center;color:#e0eee5;font-size:.78rem}
+body.dark #marketGrid .mk-reason{color:#e0eee5}
+#marketGrid .pc2-pts small{max-width:16ch;white-space:normal;text-align:center;font-size:.63rem;line-height:1.15}
+#marketGrid .pc2-val{background:#ffce9b!important;color:#263125!important;min-width:0;padding-inline:8px}
+#marketGrid .pc2-val small{white-space:nowrap;font-size:.63rem}
+#mkMore{grid-column:1/-1;padding:12px}
+#marketGrid.mk-compact{grid-template-columns:repeat(auto-fit,minmax(min(100%,17.5rem),1fr));gap:8px}
+#marketGrid.mk-compact .pc2{display:grid;grid-template-rows:auto auto 1fr;min-height:0;overflow:hidden}
+#marketGrid.mk-compact .player-visual{height:auto!important;min-height:0!important;aspect-ratio:auto!important;background:#0b3827!important;overflow:visible;padding:8px 9px}
+#marketGrid.mk-compact .player-visual::before,#marketGrid.mk-compact .player-visual::after,#marketGrid.mk-compact .player-photo,#marketGrid.mk-compact .pc2-logo,#marketGrid.mk-compact .pc-num,#marketGrid.mk-compact .pc2-role,#marketGrid.mk-compact .captain-badge{display:none!important}
+#marketGrid.mk-compact .pc2-name{position:static!important;display:block;color:#fff;text-align:left;transform:none!important}
+#marketGrid.mk-compact .pc2-name small,#marketGrid.mk-compact .pc2-name b{display:inline;font-size:1rem;letter-spacing:0;text-shadow:none;line-height:1.25}
+#marketGrid.mk-compact .pc2-name b{margin-inline-start:4px}
+#marketGrid.mk-compact .pc2-name em{display:block;font-size:.75rem;color:#e4eee3;text-shadow:none}
+#marketGrid.mk-compact .pc2-stats{padding:5px 9px}
+#marketGrid.mk-compact .pc2-stats b{font-size:1rem}
+#marketGrid.mk-compact .card-actions{padding:5px 9px 8px}
+.pack-progress,.points-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.25rem),1fr));gap:8px;margin:10px 0}
+.pack-progress>div,.points-grid>div{display:grid;gap:4px;padding:8px 10px;border:1px solid #bacfc2;border-radius:10px;background:#f0f7f2;color:#16362a;font-size:.86rem}
+.pack-progress span,.points-grid dd{margin:0;font-weight:700}
+.pack-chip{display:inline-block;width:fit-content;max-width:100%;padding:4px 7px;border-radius:7px;background:#fbebdb;color:#683b1d;font-size:.76rem;font-weight:700;line-height:1.3}
+.pack-chip:empty{display:none}
+.pack-chip.earned{background:#d8eee1;color:#175437}
+.round-breakdown{margin:10px 0;padding:9px 10px;border:1px solid #9fbdad;border-radius:12px;line-height:1.4}
+.round-breakdown summary{font-weight:750;cursor:pointer;padding:5px}
+.round-breakdown p{margin:8px 0;font-size:.9rem}
+.round-breakdown h5{margin:10px 0 2px;font-size:1rem}
+.round-breakdown label{display:inline-block;margin:3px 7px 3px 0;font-size:.86rem}
+#rankBreakdown{margin:0 0 12px;min-height:42px}
+#histCard{scroll-margin-top:20px}
+body.dark #market select,body.dark #histWeek,body.dark .pack-progress>div,body.dark .points-grid>div{background:#113625;color:#eefaf0;border-color:#547765}
+@media (max-width:760px){
+  nav.tabs{position:fixed;inset:auto 0 0;z-index:50;margin:0;padding:6px max(5px,env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(5px,env(safe-area-inset-left));}
+}
+nav.tabs svg{flex:none;display:block}
+#moreTab span{display:block}
+#cdCard{scroll-margin-top:75px}

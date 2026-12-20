@@ -24,7 +24,7 @@ function escapeHtml(v){return String(v ?? '').replace(/[&<>'"]/g,c=>({'&':'&amp;
 function teamName(id){return state.teams.find(t=>String(t.id)===String(id))?.name || 'Equip desconegut';}
 function coachName(c){return `${c.name||''} ${c.surname||''}`.trim();}
 function fixImageError(img){ if(!img.dataset.logo&&img.dataset.ph!=='🧑‍🏫'){ img.dataset.logo='1'; img.classList.add('logo-ph'); img.src='logo.png'; return; } const ph=document.createElement('div'); ph.className='photo-placeholder'; ph.textContent=img.dataset.ph||'📷'; img.replaceWith(ph); }
-function showSection(id){document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t.dataset.section===id));document.querySelectorAll('.section').forEach(s=>s.classList.toggle('active',s.id===id));window.scrollTo({top:0,behavior:'smooth'}); if(id==='team'&&typeof loadHistory==='function') loadHistory();}
+function showSection(id){document.querySelectorAll('.tab').forEach(t=>{ const active=t.dataset.section===id; t.classList.toggle('active',active); if(active) t.setAttribute('aria-current','page'); else t.removeAttribute('aria-current'); }); syncMoreNav();document.querySelectorAll('.section').forEach(s=>s.classList.toggle('active',s.id===id));window.scrollTo({top:0,behavior:'smooth'}); if(id==='team'&&typeof loadHistory==='function') loadHistory(); else if(id==='market'&&state.teamId){ loadMarket(); loadMarketQuota(); }}
 function setAuthMessage(msg, ok=false){ $('authMessage').textContent=msg||''; $('authMessage').className=ok?'auth-message ok':'auth-message'; }
 function setAdminMessage(msg){ $('adminMessage').textContent=msg||''; const b=$('adminMessageBottom'); if(b) b.textContent=msg||''; }
 
@@ -80,7 +80,7 @@ function logout(){
   try{ pushDetach(); }catch(e){}
   try{ botHide(); }catch(e){}
   state.leagues=null; state.lgOpen=null; state.summary=null; state.badges=null; state.hist=null; state.histSel=null;
-  state.session=null; state.teamId=null; state.team=null; state.username='';
+  state.session=null; state.teamId=null; state.team=null; state.username=''; state.market=null; state.marketQuota=null; state.roundExtras=null; state.roundExtrasLoad=null; state.histDetails=false; state.histWeek=null; state.announce=null; CD.checkedDay=null; CD.data=null; CD.progress=null; $('cdCard').style.display='none'; renderPackProgress();
   localStorage.removeItem('fantasySession');
   showAuth();
 }
@@ -100,26 +100,77 @@ async function ensureFantasyTeam(){
 function showAuth(){ $('authGate').style.display='flex'; $('appShell').style.display='none'; $('userLabel').textContent=''; }
 function hideAuth(){ $('authGate').style.display='none'; $('appShell').style.display='block'; }
 
+function marketPrice(value){
+  if(value===null||value===undefined||value==='') return null;
+  const cents=Math.round(Number(value)*100);
+  return Number.isSafeInteger(cents)&&cents>=0 ? (cents+Math.round(cents/20))/100 : null;
+}
+function marketStatus(){
+  const m=state.market;
+  if(!m) return 'unknown';
+  const cutoff=m.closes_at?Date.parse(m.closes_at):null;
+  if(m.manual_closed||(cutoff!==null&&cutoff<=Date.now())) return 'closed';
+  return cutoff===null||Number.isFinite(cutoff)?'open':'unknown';
+}
+function marketReason(type,asset,realTeamId,price){
+  const isPlayer=type==='player';
+  const roster=isPlayer?state.rosterPlayers:state.rosterCoaches;
+  const owned=roster.some(x=>isPlayer?String(x.player_id)===String(asset.id):String(x.coach_id)===String(asset.id)&&String(x.real_team_id)===String(realTeamId));
+  if(owned) return 'Ja és a la teva plantilla.';
+  if(marketStatus()==='closed') return 'El mercat és tancat.';
+  if(marketStatus()!=='open') return 'No s’ha pogut confirmar l’estat del mercat.';
+  if(!state.round) return 'No hi ha cap jornada activa.';
+  if(price===null) return 'No està disponible per fitxar.';
+  if(roster.length>=(isPlayer?8:2)) return isPlayer?'Ja tens 8 jugadors.':'Ja tens 2 entrenadors.';
+  if(isPlayer){
+    const counts=new Map();
+    roster.forEach(x=>{
+      const t=state.players.find(p=>String(p.id)===String(x.player_id))?.real_team_id;
+      if(t!=null) counts.set(String(t),(counts.get(String(t))||0)+1);
+    });
+    const same=realTeamId==null?0:counts.get(String(realTeamId))||0;
+    if(same>=2) return 'Ja tens 2 jugadors d’aquest equip real.';
+    if(same===1&&[...counts.entries()].some(([id,n])=>id!==String(realTeamId)&&n>=2)) return 'Ja tens una parella d’un altre equip real.';
+  }
+  if(state.team?.budget!=null&&Number(state.team.budget)<price) return `Et falten ${money(price-Number(state.team.budget))} de pressupost.`;
+  if(state.marketQuota?.remaining===0) return 'Ja has fet els 2 fitxatges d’aquesta jornada.';
+  return '';
+}
+function marketControl(type,asset,tid,price){
+  const reason=marketReason(type,asset,tid,price);
+  const key=type==='player'?`p${asset.id}`:`c${asset.id}-${tid}`;
+  const data=type==='player'?`data-buy-player="${asset.id}"`:`data-buy-coach="${asset.id}" data-buy-coach-team="${tid}"`;
+  const stats=type==='player'?`data-mk-stats="${asset.id}"`:`data-mk-stats="${asset.id}" data-mk-team="${tid}"`;
+  const label=reason.startsWith('Ja és')?'Ja fitxat':reason==='El mercat és tancat.'?'Mercat tancat':reason?'No es pot fitxar':'Fitxar';
+  return `<div class="mk-action-row"><button type="button" class="primary" ${data}${reason?` disabled aria-describedby="mk-${key}"`:''}>${label}${!reason?` · ${money(price)}`:''}</button><button type="button" class="secondary mk-stats" ${stats}>Estadístiques</button></div>${reason?`<small class="mk-reason" id="mk-${key}">${escapeHtml(reason)}</small>`:''}`;
+}
+function marketMetric(kind,id,tid=null){
+  const key=tid===null?String(id):`${id}:${tid}`;
+  const form=state.marketForm?.[kind]?.get(key);
+  if($('marketSort')?.value==='recent'&&state.marketForm) return {value:form===undefined?'—':f1(form),label:'FORMA RECENT'};
+  if(kind==='players') return {value:state.pts?.[id]==null?'—':f1(state.pts[id]),label:'APORTACIÓ A LA TEVA PLANTILLA'};
+  return {value:'—',label:'MERCAT'};
+}
 function playerCard(p,inTeam=false){
   const dorsal=p.shirt_number ?? '—';
   const fxp=fxPick('p',p.id,p.photo_url);
   const photo=p.photo_url ? `<img src="${escapeHtml(fxp.src)}" alt="${escapeHtml(p.name)}" class="player-photo${fxp.cut?' is-cut':''}"${fxp.cut?` data-orig="${escapeHtml(p.photo_url)}"`:''} loading="lazy" decoding="async" onerror="fxErr(this)">` : '<img src="logo.png" alt="" class="player-photo logo-ph">';
-  const owned=state.rosterPlayers.some(x=>String(x.player_id)===String(p.id));
   const roster=state.rosterPlayers.find(x=>String(x.player_id)===String(p.id));
   const isCaptain=Boolean(roster?.is_captain);
-  const first=escapeHtml(p.name||''), sur=escapeHtml(p.surname||''), pts=f1(state.pts?.[p.id]||0);
-  return `<article class="player-card pc2${isCaptain?' captain-card':''}" data-pid="${p.id}"><div class="player-visual${fxp.cut?' has-cut':''}">${photo}<img class="pc2-logo" src="logo.png" alt="" aria-hidden="true"><span class="pc-num"><i>#</i>${escapeHtml(String(dorsal).replace(/\.0$/,''))}</span>${isCaptain?'<span class="captain-badge">⭐ CAPITÀ</span>':''}<div class="pc2-name"><small>${first}</small><b>${sur||first}</b><em>${escapeHtml(teamName(p.real_team_id))}</em></div></div><div class="pc2-stats"><div class="pc2-val"><b>${money(p.current_value)}</b><small>VALOR</small></div><div class="pc2-pts"><b>${pts}</b><small>PUNTS</small></div></div><div class="card-actions">${inTeam?`<button class="secondary" data-captain-player="${p.id}">${isCaptain?'⭐ Capità':'Fer capità'}</button><button class="secondary" data-sell-player="${p.id}">Vendre</button>`:`<button class="primary" data-buy-player="${p.id}">${owned?'Ja fitxat':`Fitxar · ${money(Number(p.current_value)*1.05)}`}</button>`}</div></article>`;
+  const first=escapeHtml(p.name||''), sur=escapeHtml(p.surname||''), metric=marketMetric('players',p.id);
+  const price=marketPrice(p.current_value);
+  return `<article class="player-card pc2${isCaptain?' captain-card':''}" data-pid="${p.id}"><div class="player-visual${fxp.cut?' has-cut':''}">${photo}<img class="pc2-logo" src="logo.png" alt="" aria-hidden="true"><span class="pc-num"><i>#</i>${escapeHtml(String(dorsal).replace(/\.0$/,''))}</span>${isCaptain?'<span class="captain-badge">⭐ CAPITÀ</span>':''}<div class="pc2-name">${sur?`<small>${first}</small>`:''}<b>${sur||first}</b><em>${escapeHtml(teamName(p.real_team_id))}</em></div></div><div class="pc2-stats"><div class="pc2-val"><b>${inTeam?money(p.current_value):price===null?'—':money(price)}</b><small>${inTeam?'VALOR':'PREU FINAL (+5%)'}</small></div><div class="pc2-pts"><b>${metric.value}</b><small>${metric.label}</small></div></div><div class="card-actions">${inTeam?`<button class="secondary" data-captain-player="${p.id}">${isCaptain?'⭐ Capità':'Fer capità'}</button><button class="secondary" data-sell-player="${p.id}">Vendre</button>`:marketControl('player',p,p.real_team_id,price)}</div></article>`;
 }
 function coachCard(c,realTeamId,inTeam=false){
   const relation=state.coachTeams.find(r=>String(r.coach_id)===String(c.id)&&String(r.real_team_id)===String(realTeamId));
   const market=state.coachMarkets.find(r=>String(r.coach_id)===String(c.id)&&String(r.real_team_id)===String(realTeamId));
   const coachValue=Number(market?.current_value ?? c.current_value ?? 0);
+  const price=marketPrice(market?.current_value), metric=marketMetric('coaches',c.id,realTeamId);
   if(!relation)return '';
   const coachPhoto=(c.photo_url&&c.photo_url.includes('/storage/v1/'))?c.photo_url:`entrenador-${c.id}.jpeg`;
-  const owned=state.rosterCoaches.some(x=>String(x.coach_id)===String(c.id)&&String(x.real_team_id)===String(realTeamId));
   const fxc=fxPick('c',c.id,coachPhoto);
   const cn=String(coachName(c)||'').trim().split(/\s+/), csur=escapeHtml(cn.length>1?cn[cn.length-1]:cn[0]), cfirst=escapeHtml(cn.length>1?cn.slice(0,-1).join(' '):'');
-  return `<article class="player-card pc2 pc2-coach" data-cid="${c.id}" data-ctid="${realTeamId}"><div class="player-visual${fxc.cut?' has-cut':''}"><img src="${escapeHtml(fxc.src)}" alt="${escapeHtml(coachName(c))}" class="player-photo${fxc.cut?' is-cut':''}"${fxc.cut?` data-orig="${escapeHtml(coachPhoto)}"`:''} loading="lazy" decoding="async" data-ph="🧑‍🏫" onerror="fxErr(this)"><img class="pc2-logo" src="logo.png" alt="" aria-hidden="true"><span class="pc2-role">ENTRENADOR</span><div class="pc2-name"><small>${cfirst}</small><b>${csur}</b><em>${escapeHtml(teamName(realTeamId))}</em></div></div><div class="pc2-stats"><div class="pc2-val"><b>${money(coachValue)}</b><small>VALOR</small></div><div class="pc2-pts"><b>${owned?'✔':'—'}</b><small>${owned?'FITXAT':'MERCAT'}</small></div></div><div class="card-actions">${inTeam?`<button class="secondary" data-sell-coach="${c.id}" data-sell-coach-team="${realTeamId}">Vendre</button>`:`<button class="primary" data-buy-coach="${c.id}" data-buy-coach-team="${realTeamId}">${owned?'Ja fitxat':`Fitxar · ${money(coachValue*1.05)}`}</button>`}</div></article>`;
+  return `<article class="player-card pc2 pc2-coach" data-cid="${c.id}" data-ctid="${realTeamId}"><div class="player-visual${fxc.cut?' has-cut':''}"><img src="${escapeHtml(fxc.src)}" alt="${escapeHtml(coachName(c))}" class="player-photo${fxc.cut?' is-cut':''}"${fxc.cut?` data-orig="${escapeHtml(coachPhoto)}"`:''} loading="lazy" decoding="async" data-ph="🧑‍🏫" onerror="fxErr(this)"><img class="pc2-logo" src="logo.png" alt="" aria-hidden="true"><span class="pc2-role">ENTRENADOR</span><div class="pc2-name"><small>${cfirst}</small><b>${csur}</b><em>${escapeHtml(teamName(realTeamId))}</em></div></div><div class="pc2-stats"><div class="pc2-val"><b>${inTeam?money(coachValue):price===null?'—':money(price)}</b><small>${inTeam?'VALOR':'PREU FINAL (+5%)'}</small></div><div class="pc2-pts"><b>${metric.value}</b><small>${metric.label}</small></div></div><div class="card-actions">${inTeam?`<button class="secondary" data-sell-coach="${c.id}" data-sell-coach-team="${realTeamId}">Vendre</button>`:marketControl('coach',c,realTeamId,price)}</div></article>`;
 }
 
 function render(){
@@ -194,22 +245,59 @@ async function loadExtras(){
   court.addEventListener('touchmove',e=>{ if(d&&d.on) e.preventDefault(); },{passive:false});
 })();
 function renderMarket(){
-  const head=document.querySelector('#market .section-head p'); if(head) head.textContent=(state.round?.round_number===1?'Abans que comenci la Jornada 1, els fitxatges no tenen el límit de 2 compres.':'Comprar aplica un 5% de comissió. Vendre retorna el valor de mercat actual.');
-  const q=($('search').value||'').toLowerCase().trim(); const team=$('teamFilter').value;
-  if(state.marketType==='players'){
-    $('search').placeholder='Cerca jugador…';
-    const list=state.players.filter(p=>`${p.name} ${p.surname} ${teamName(p.real_team_id)}`.toLowerCase().includes(q)&&(!team||String(p.real_team_id)===String(team)));
-    const key=state.marketType+'|'+q+'|'+team; if(state.mkKey!==key){ state.mkKey=key; state.mkLimit=24; }
-    const lim=state.mkLimit||24, more=list.length-lim;
-    $('marketGrid').innerHTML=list.slice(0,lim).map(p=>playerCard(p,false)).join('')+(more>0?`<button type="button" class="secondary" id="mkMore" style="grid-column:1/-1;padding:14px">Mostra’n més (${more} més)</button>`:'')||'<div class="empty-state"><div class="empty-icon">🔎</div><h3>No hem trobat cap jugador</h3></div>';
-  }else{
-    $('search').placeholder='Cerca entrenador…'; const list=[];
-    state.coachTeams.forEach(r=>{const c=state.coaches.find(c=>String(c.id)===String(r.coach_id));if(c&&(!team||String(r.real_team_id)===String(team))&&`${coachName(c)} ${teamName(r.real_team_id)}`.toLowerCase().includes(q))list.push(coachCard(c,r.real_team_id,false));});
-    $('marketGrid').innerHTML=list.join('')||'<div class="empty-state"><div class="empty-icon">🔎</div><h3>No hem trobat cap entrenador</h3></div>';
-  }
+  const head=document.querySelector('#market .section-head p');
+  if(head) head.textContent='El preu final inclou el 5% de comissió. Vendre retorna el valor de mercat actual.';
+  const q=($('search').value||'').toLocaleLowerCase('ca').trim(), team=$('teamFilter').value, sort=$('marketSort').value;
+  const isPlayer=state.marketType==='players', kind=isPlayer?'players':'coaches';
+  const byId=new Map(state.coaches.map(c=>[String(c.id),c]));
+  const entries=isPlayer?state.players.map(p=>({asset:p,tid:p.real_team_id})):state.coachTeams.map(r=>({asset:byId.get(String(r.coach_id)),tid:r.real_team_id})).filter(x=>x.asset);
+  const list=entries.filter(({asset,tid})=>`${asset.name} ${asset.surname||''} ${teamName(tid)}`.toLocaleLowerCase('ca').includes(q)&&(!team||String(tid)===team));
+  const price=({asset,tid})=>marketPrice(isPlayer?asset.current_value:state.coachMarkets.find(m=>String(m.coach_id)===String(asset.id)&&String(m.real_team_id)===String(tid))?.current_value)??Infinity;
+  const form=({asset,tid})=>state.marketForm?.[kind]?.get(isPlayer?String(asset.id):`${asset.id}:${tid}`)??-Infinity;
+  const alphabetical=(a,b)=>`${a.asset.name} ${a.asset.surname||''}`.localeCompare(`${b.asset.name} ${b.asset.surname||''}`,'ca')||teamName(a.tid).localeCompare(teamName(b.tid),'ca');
+  if(sort==='price') list.sort((a,b)=>price(a)-price(b)||alphabetical(a,b));
+  if(sort==='recent'&&state.marketForm) list.sort((a,b)=>form(b)-form(a)||alphabetical(a,b));
+  $('search').placeholder=isPlayer?'Cerca jugador…':'Cerca entrenador…';
+  const quota=state.marketQuota;
+  const transfers=quota?.mode==='preseason'?'Ara no s’aplica el límit de la Jornada 1':quota?.mode==='starter'?'El topall s’aplica a partir dels primers 10 fitxatges':Number.isInteger(quota?.remaining)?`${quota.remaining} de 2 fitxatges disponibles aquesta jornada`:'Màxim 2 fitxatges per jornada quan s’aplica el límit';
+  $('marketInfo').textContent=`Places lliures: ${Math.max(0,8-state.rosterPlayers.length)} de jugador · ${Math.max(0,2-state.rosterCoaches.length)} d’entrenador. ${transfers}. Només una parella de jugadors del mateix equip; els entrenadors no compten.`;
+  const info=$('marketFormInfo'); info.hidden=sort!=='recent';
+  if(sort==='recent') info.textContent=state.marketForm?(state.marketForm.rounds===0?'Encara no hi ha cap jornada processada.':`Mitjana de punts de pista en les últimes ${state.marketForm.rounds} jornades processades amb dades. Sense dades: —.`):state.marketFormError?'No s’ha pogut carregar la forma recent. Tria un altre ordre i torna-ho a provar.':'Carregant la forma recent…';
+  const key=[kind,q,team,sort].join('|'); if(state.mkKey!==key){ state.mkKey=key; state.mkLimit=24; }
+  const limit=state.mkLimit||24, more=list.length-limit;
+  $('marketGrid').classList.toggle('mk-compact',!!state.marketCompact);
+  $('marketGrid').innerHTML=list.slice(0,limit).map(({asset,tid})=>isPlayer?playerCard(asset):coachCard(asset,tid)).join('')+(more>0?`<button type="button" class="secondary" id="mkMore">Mostra’n més (${more} més)</button>`:'')||`<div class="empty-state"><div class="empty-icon">🔎</div><h3>No hem trobat cap ${isPlayer?'jugador':'entrenador'}</h3></div>`;
   bindActions();
 }
-document.addEventListener('click',e=>{ if(e.target.closest('#mkMore')){ state.mkLimit=(state.mkLimit||24)+24; renderMarket(); } });
+async function loadMarketForm(){
+  if(state.marketFormLoading||state.marketForm) return;
+  const team=state.teamId, round=state.marketFormRound;
+  state.marketFormLoading=true; state.marketFormError=false; renderMarket();
+  try{
+    const r=await api('fantasy_rounds?select=id&order=round_number.desc&limit=12');
+    if(!r.ok) throw new Error();
+    const rounds=(await r.json()).map(x=>Number(x.id));
+    const players=new Map(),coaches=new Map(); let count=0;
+    const add=(map,id,pts)=>{const v=map.get(id)||{sum:0,n:0}; v.sum+=Number(pts||0); v.n++; map.set(id,v);};
+    for(const id of rounds){
+      const [p,c]=await Promise.all([api(`player_round_history?round_id=eq.${id}&select=player_id,total_points`),api(`coach_round_history?round_id=eq.${id}&select=coach_id,real_team_id,total_points`)]);
+      if(!p.ok||!c.ok) throw new Error();
+      const [pp,cc]=await Promise.all([p.json(),c.json()]);
+      if(!pp.length&&!cc.length) continue;
+      pp.forEach(x=>add(players,String(x.player_id),x.total_points)); cc.forEach(x=>add(coaches,`${x.coach_id}:${x.real_team_id}`,x.total_points));
+      if(++count===3) break;
+    }
+    const average=m=>new Map([...m].map(([id,v])=>[id,v.sum/v.n]));
+    if(team===state.teamId&&round===state.marketFormRound) state.marketForm={players:average(players),coaches:average(coaches),rounds:count};
+  }catch{ state.marketFormError=true; }
+  finally{ state.marketFormLoading=false; if($('marketSort').value==='recent') renderMarket(); }
+}
+document.addEventListener('click',e=>{
+  const more=e.target.closest('#mkMore');
+  if(more){ const previous=state.mkLimit||24; state.mkLimit=previous+24; renderMarket(); $('marketGrid').children[previous]?.querySelector('.mk-stats')?.focus({preventScroll:true}); return; }
+  const btn=e.target.closest('[data-mk-stats]');
+  if(btn) openStats(Number(btn.dataset.mkStats),btn.dataset.mkTeam?'coach':'player',btn.dataset.mkTeam?Number(btn.dataset.mkTeam):null);
+});
 function renderClubs(){
   const ts=state.teamStats||{};
   const cph=c=>(c.photo_url&&c.photo_url.includes('/storage/v1/'))?c.photo_url:`entrenador-${c.id}.jpeg`;
@@ -341,12 +429,13 @@ function bindActions(){
   document.querySelectorAll('[data-sell-player]').forEach(b=>b.onclick=()=>sellPlayer(Number(b.dataset.sellPlayer)));
   document.querySelectorAll('[data-buy-coach]').forEach(b=>b.onclick=()=>buyCoach(Number(b.dataset.buyCoach),Number(b.dataset.buyCoachTeam)));
   document.querySelectorAll('[data-sell-coach]').forEach(b=>b.onclick=()=>sellCoach(Number(b.dataset.sellCoach),Number(b.dataset.sellCoachTeam)));
+  document.querySelectorAll('[data-act],[data-captain-player],[data-sell-player],[data-sell-coach]').forEach(b=>{ b.disabled=marketStatus()!=='open'; });
 }
-async function buyPlayer(id){const p=state.players.find(x=>Number(x.id)===id);if(!p)return;if(!confirm(`Fitxar ${p.name} ${p.surname} per ${money(Number(p.current_value)*1.05)}?`))return;await runRpc('buy_fantasy_asset',{p_fantasy_team_id:state.teamId,p_player_id:id,p_coach_id:null,p_coach_real_team_id:null,p_round_id:state.round?.id||null},'Jugador fitxat correctament.');}
-async function buyCoach(id,teamId){const c=state.coaches.find(x=>Number(x.id)===id);if(!c)return;const market=state.coachMarkets.find(x=>Number(x.coach_id)===id&&Number(x.real_team_id)===teamId);const coachValue=Number(market?.current_value ?? c.current_value ?? 0);if(!confirm(`Fitxar ${coachName(c)} · ${teamName(teamId)} per ${money(coachValue*1.05)}?`))return;await runRpc('buy_fantasy_asset',{p_fantasy_team_id:state.teamId,p_player_id:null,p_coach_id:id,p_coach_real_team_id:teamId,p_round_id:state.round?.id||null},'Entrenador fitxat correctament.');}
-async function sellPlayer(id){if(!confirm('Vols vendre aquest jugador pel seu valor de mercat actual?'))return;await runRpc('sell_fantasy_asset',{p_fantasy_team_id:state.teamId,p_player_id:id,p_coach_id:null,p_coach_real_team_id:null,p_round_id:state.round?.id||null},'Jugador venut correctament.');}
-async function setCaptain(id){const p=state.players.find(x=>Number(x.id)===id);if(!p)return;if(state.rosterPlayers.find(x=>Number(x.player_id)===id)?.is_captain){return;}if(!confirm(`Fer ${p.name} ${p.surname||''} capità?`))return;await runRpc('set_fantasy_captain',{p_fantasy_team_id:state.teamId,p_player_id:id},'Capità actualitzat correctament.');}
-async function sellCoach(id,teamId){if(!confirm(`Vols vendre ${coachName(state.coaches.find(c=>Number(c.id)===id))} · ${teamName(teamId)}?`))return;await runRpc('sell_fantasy_asset',{p_fantasy_team_id:state.teamId,p_player_id:null,p_coach_id:id,p_coach_real_team_id:teamId,p_round_id:state.round?.id||null},'Entrenador venut correctament.');}
+async function buyPlayer(id){const p=state.players.find(x=>Number(x.id)===id);if(!p)return;const price=marketPrice(p.current_value);const reason=marketReason('player',p,p.real_team_id,price);if(reason)return alert(reason);if(!confirm(`Fitxar ${p.name} ${p.surname} per ${money(price)} (comissió inclosa)?`))return;await runRpc('buy_fantasy_asset',{p_fantasy_team_id:state.teamId,p_player_id:id,p_coach_id:null,p_coach_real_team_id:null,p_round_id:state.round?.id||null},'Jugador fitxat correctament.');}
+async function buyCoach(id,teamId){const c=state.coaches.find(x=>Number(x.id)===id);if(!c)return;const market=state.coachMarkets.find(x=>Number(x.coach_id)===id&&Number(x.real_team_id)===teamId);const price=marketPrice(market?.current_value);const reason=marketReason('coach',c,teamId,price);if(reason)return alert(reason);if(!confirm(`Fitxar ${coachName(c)} · ${teamName(teamId)} per ${money(price)} (comissió inclosa)?`))return;await runRpc('buy_fantasy_asset',{p_fantasy_team_id:state.teamId,p_player_id:null,p_coach_id:id,p_coach_real_team_id:teamId,p_round_id:state.round?.id||null},'Entrenador fitxat correctament.');}
+async function sellPlayer(id){if(marketStatus()!=='open')return;if(!confirm('Vols vendre aquest jugador pel seu valor de mercat actual?'))return;await runRpc('sell_fantasy_asset',{p_fantasy_team_id:state.teamId,p_player_id:id,p_coach_id:null,p_coach_real_team_id:null,p_round_id:state.round?.id||null},'Jugador venut correctament.');}
+async function setCaptain(id){if(marketStatus()!=='open')return;const p=state.players.find(x=>Number(x.id)===id);if(!p)return;if(state.rosterPlayers.find(x=>Number(x.player_id)===id)?.is_captain){return;}if(!confirm(`Fer ${p.name} ${p.surname||''} capità?`))return;await runRpc('set_fantasy_captain',{p_fantasy_team_id:state.teamId,p_player_id:id},'Capità actualitzat correctament.');}
+async function sellCoach(id,teamId){if(marketStatus()!=='open')return;if(!confirm(`Vols vendre ${coachName(state.coaches.find(c=>Number(c.id)===id))} · ${teamName(teamId)}?`))return;await runRpc('sell_fantasy_asset',{p_fantasy_team_id:state.teamId,p_player_id:null,p_coach_id:id,p_coach_real_team_id:teamId,p_round_id:state.round?.id||null},'Entrenador venut correctament.');}
 async function saveRoster(teamId){
   const ids=(state.rsSel?.[String(teamId)]||[]).map(Number); if(!ids.length) return;
   const ctx=state.coachContext.find(c=>String(c.real_team_id)===String(teamId))||{};
@@ -441,11 +530,11 @@ async function loadData(){
       api(`fantasy_teams?id=eq.${state.teamId}&select=*`), api(`fantasy_team_players?fantasy_team_id=eq.${state.teamId}&select=*`), api(`fantasy_team_coaches?fantasy_team_id=eq.${state.teamId}&select=*`)
     ]);
     for(const [r,label] of [[roundsR,'jornada'],[teamsR,'equips'],[playersR,'jugadors'],[coachesR,'entrenadors'],[coachTeamsR,'relacions'],[coachMarketsR,'mercat entrenadors'],[teamR,'equip Fantasy'],[ftpR,'plantilla'],[ftcR,'entrenadors Fantasy']])if(!r.ok)throw new Error(`${label}: ${await r.text()}`);
-    state.round=(await roundsR.json())[0]||null; state.teams=await teamsR.json(); state.players=await playersR.json(); state.coaches=await coachesR.json(); state.coachTeams=await coachTeamsR.json(); state.coachMarkets=await coachMarketsR.json(); state.team=(await teamR.json())[0]||null; state.rosterPlayers=await ftpR.json(); state.rosterCoaches=await ftcR.json();
+    state.round=(await roundsR.json())[0]||null; if(state.marketFormRound!==state.round?.id){ state.marketForm=null; state.marketFormRound=state.round?.id; } state.teams=await teamsR.json(); state.players=await playersR.json(); state.coaches=await coachesR.json(); state.coachTeams=await coachTeamsR.json(); state.coachMarkets=await coachMarketsR.json(); state.team=(await teamR.json())[0]||null; state.rosterPlayers=await ftpR.json(); state.rosterCoaches=await ftcR.json();
     await loadCoachContext(); await loadFx();
     if(!state.team) throw new Error('No s’ha trobat l’equip Fantasy de l’usuari.');
     $('teamFilter').innerHTML='<option value="">Tots els equips</option>'+state.teams.map(t=>`<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)}</option>`).join('');
-    $('connectionStatus').textContent=`Supabase · Jornada ${state.round?.round_number??'—'}`; render(); loadMarket(); loadHomeMatches(); loadExtras(); maybeTour(); redeemPending(); initPush(); loadMissions(); loadPredictions(); loadReferral(); redeemRef(); redeemLeague(); loadSummary(); loadBadges(); loadHistory(true); initMinigames(); initCards(); initBot(); renderInstall(); renderInstall();
+    $('connectionStatus').textContent=`Supabase · Jornada ${state.round?.round_number??'—'}`; state.marketQuota=null; render(); loadMarket(); loadMarketQuota(); if($('marketSort').value==='recent') loadMarketForm(); loadHomeMatches(); loadExtras(); maybeTour(); redeemPending(); initPush(); loadMissions(); loadPredictions(); loadReferral(); redeemRef(); redeemLeague(); loadSummary(); loadBadges(); loadHistory(true); initMinigames(); initCards(); initBot(); renderInstall(); renderInstall();
   }catch(e){console.error(e);$('connectionStatus').textContent='Error de connexió';$('homeStatus').innerHTML=`⚠️ <b>No s'han pogut carregar les dades.</b><br><small>${escapeHtml(e.message)}</small>`;}
 }
 
@@ -542,11 +631,40 @@ async function resetRounds(){
 }
 function openAdmin(){showSection('admin');$('adminPinCard').style.display=state.admin?'none':'block';$('adminPanel').style.display=state.admin?'block':'none';}
 
+function syncMoreNav(){
+  const more=$('moreTab'); if(!more) return;
+  more.classList.toggle('active',!!document.querySelector('nav [data-more-tab].active'));
+  if(more.getAttribute('aria-expanded')==='true') closeMoreNav(true);
+}
+function closeMoreNav(restoreFocus=false){
+  $('moreNav').hidden=true; $('moreTab').setAttribute('aria-expanded','false');
+  if(restoreFocus) ($('moreTab').offsetWidth ? $('moreTab') : document.querySelector('nav .tab.active'))?.focus({preventScroll:true});
+}
+function initMoreNav(){
+  const more=$('moreTab'), panel=$('moreNav');
+  more.onclick=()=>{
+    if(!panel.hidden) return closeMoreNav(true);
+    const menu=[...document.querySelectorAll('nav [data-more-tab]')].filter(t=>t.style.display!=='none');
+    panel.replaceChildren(...menu.map(t=>{
+      const b=document.createElement('button'); b.type='button'; b.textContent=t.querySelector('span')?.textContent.trim()||t.textContent.trim();
+      if(t.classList.contains('active')) b.setAttribute('aria-current','page');
+      b.onclick=()=>showSection(t.dataset.section); return b;
+    }));
+    panel.hidden=false; more.setAttribute('aria-expanded','true'); panel.querySelector('button')?.focus();
+  };
+  document.addEventListener('click',e=>{ if(!panel.hidden&&!panel.contains(e.target)&&!more.contains(e.target)) closeMoreNav(); });
+  document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&!panel.hidden) closeMoreNav(true); });
+  window.matchMedia('(max-width: 760px)').addEventListener('change',()=>closeMoreNav());
+}
 function init(){
   if(handleRecovery()) return;
+  initMoreNav();
   document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>showSection(t.dataset.section)));
+  document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&state.teamId){ loadMarket(); refreshPackDay(); } });
   document.querySelectorAll('.market-tab').forEach(t=>t.addEventListener('click',()=>{state.marketType=t.dataset.market;document.querySelectorAll('.market-tab').forEach(x=>x.classList.toggle('active',x===t));$('search').value='';renderMarket();}));
   $('search').addEventListener('input',renderMarket); $('teamFilter').addEventListener('change',renderMarket);
+  $('marketSort').addEventListener('change',()=>{ renderMarket(); if($('marketSort').value==='recent') loadMarketForm(); });
+  $('marketCompact').addEventListener('click',e=>{ state.marketCompact=!state.marketCompact; e.currentTarget.setAttribute('aria-pressed',String(state.marketCompact)); e.currentTarget.textContent=state.marketCompact?'Vista amb fotos':'Vista compacta'; renderMarket(); });
   $('loginBtn').onclick=login; $('signupBtn').onclick=signup; $('logoutBtn').onclick=logout;
   const authGate=$('authGate'); if(authGate) authGate.addEventListener('keydown',ev=>{ if(ev.key!=='Enter'||ev.isComposing) return; const t=ev.target; if(!t||t.tagName!=='INPUT'||t.type==='checkbox') return; const map={loginForm:'loginBtn',signupForm:'signupBtn',recoverForm:'recoverBtn',newPassForm:'newPassBtn'}; for(const f in map){ const form=$(f); if(form&&form.contains(t)){ ev.preventDefault(); const b=$(map[f]); if(b&&!b.disabled) b.click(); return; } } });
   $('adminUnlock').onclick=adminReset; $('adminSaveResults').onclick=saveAdminResults; $('adminProcessRound').onclick=processCurrentRound; $('adminNewRound').onclick=createNextRound; $('adminRollbackRound').onclick=rollbackLastRound; $('adminResetRounds').onclick=resetRounds;
@@ -657,32 +775,57 @@ if($('adminManage')){
 /* ===== MERCAT: tancament setmanal ===== */
 function nextFriday(){ return nextThursday(); }
 function nextThursday(){ const d=new Date(); d.setHours(23,59,0,0); d.setDate(d.getDate()+((4-d.getDay()+7)%7)); if(d<=new Date()) d.setDate(d.getDate()+7); return d; }
-function marketClosed(){ const m=state.market; return !!m&&!!(m.manual_closed||(m.closes_at&&new Date(m.closes_at)<=new Date())); }
+function marketClosed(){ return marketStatus()==='closed'; }
+const fmtMarket=t=>t.toLocaleString('ca-ES',{timeZone:'Europe/Madrid',weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});
 const fmtData=t=>t.toLocaleString('ca-ES',{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});
 async function loadMarket(){
-  const r=await api('market_settings?id=eq.1&select=*'); state.market=r.ok?((await r.json())[0]||null):null;
-  const m=state.market, st=$('adminMarketStatus');
-  if(st) st.textContent=marketClosed()?'Estat: 🔒 tancat':`Estat: 🟢 obert${m?.closes_at?' fins '+fmtData(new Date(m.closes_at)):''}`;
+  const owner=state.teamId;
+  try{
+    const r=await api('market_settings?id=eq.1&select=*');
+    const rows=r.ok?await r.json():[];
+    if(state.teamId!==owner) return;
+    state.market=rows[0]||null;
+  }catch{ if(state.teamId!==owner) return; state.market=null; }
+  const m=state.market, st=$('adminMarketStatus'), status=marketStatus();
+  if(st) st.textContent=status==='unknown'?'Estat: no disponible':status==='closed'?'Estat: 🔒 tancat':`Estat: 🟢 obert${m.closes_at?' fins '+fmtMarket(new Date(m.closes_at)):''}`;
   const inp=$('marketCloseAt'); if(inp) inp.value=m?.closes_at?new Date(new Date(m.closes_at)-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):'';
   renderMarketBanner();
 }
+async function loadMarketQuota(){
+  const owner=state.teamId;
+  try{
+    const q=await lgCall('get_my_market_quota');
+    if(owner!==state.teamId||!q||String(q.round_id)!==String(state.round?.id)) return;
+    state.marketQuota=q; renderMarket();
+  }catch{ if(owner===state.teamId){ state.marketQuota=null; renderMarket(); } }
+}
 function tickMarket(){
-  const s=$('mkCount'), m=state.market; if(!s||!m||!m.closes_at) return;
-  const ms=new Date(m.closes_at)-new Date();
-  if(ms<=0){ renderMarketBanner(); return; }
-  if(ms<864e5) $('marketBanner').classList.add('soon');
-  if(ms<3e5) $('marketBanner').classList.add('urgent');
-  const t=Math.floor(ms/1000), d=Math.floor(t/86400), h=Math.floor(t%86400/3600), mi=Math.floor(t%3600/60), se=t%60;
-  const p=(n,u,pl)=>`${n} ${n===1?u:pl}`;
-  s.textContent=`${p(d,'dia','dies')}, ${p(h,'hora','hores')}, ${p(mi,'minut','minuts')} i ${p(se,'segon','segons')}`;
+  const el=$('marketBanner'), s=$('mkCount');
+  if(!el||!el.dataset.status) return;
+  if(el.dataset.status!==marketStatus()){ renderMarketBanner(); return; }
+  if(!s||!state.market?.closes_at) return;
+  const ms=Math.max(0,new Date(state.market.closes_at)-new Date());
+  el.classList.toggle('soon',ms<864e5); el.classList.toggle('urgent',ms<3e5);
+  const t=Math.ceil(ms/1000), d=Math.floor(t/86400), h=Math.floor(t%86400/3600), mi=Math.floor(t%3600/60), se=t%60;
+  const plural=(n,u,pl)=>`${n} ${n===1?u:pl}`;
+  s.textContent=`${plural(d,'dia','dies')}, ${plural(h,'hora','hores')}, ${plural(mi,'minut','minuts')} i ${plural(se,'segon','segons')}`;
 }
 function renderMarketBanner(){
   const el=$('marketBanner'); if(!el) return;
-  const m=state.market, closed=marketClosed();
-  document.body.classList.toggle('market-closed',closed);
-  if(closed){ el.className='market-banner closed'; el.innerHTML='<span class="lock">🔒</span> <b>Mercat tancat.</b><span class="mb-short"> Torna a obrir amb la propera jornada.</span><span class="mb-more"> No es poden fer fitxatges, vendes ni canvis de capità fins que comenci la propera jornada. El mercat tanca cada dijous a les 23:59 (el divendres hi ha partit) perquè ningú faci moviments un cop coneguts els resultats reals.</span>'; }
-  else if(m&&m.closes_at){ const t=new Date(m.closes_at), h=(t-new Date())/36e5; el.className='market-banner'+(h<24?' soon':''); el.innerHTML=`${h<24?'⏳':'🟢'} <b>Mercat obert</b> fins al ${fmtData(t)}.<br>⏱️ El mercat es tancarà en <b id="mkCount"></b>`; tickMarket(); }
-  else { el.className='market-banner'; el.innerHTML='🟢 <b>Mercat obert.</b>'; }
+  const m=state.market, status=marketStatus(); el.dataset.status=status;
+  document.body.classList.toggle('market-closed',status==='closed');
+  el.className='market-banner';
+  if(status==='closed'){
+    el.classList.add('closed');
+    el.innerHTML='<span class="lock">🔒</span> <b>Mercat tancat.</b><span> No es poden fer fitxatges, vendes ni canvis de capità.</span>';
+  }else if(status==='unknown'){
+    el.innerHTML='<b>Estat del mercat no disponible.</b> Torna-ho a provar.';
+  }else if(m.closes_at){
+    const t=new Date(m.closes_at);
+    el.innerHTML=`🟢 <b>Mercat obert</b> fins al ${fmtMarket(t)}.<br>⏱️ Es tancarà en <b id="mkCount" aria-hidden="true"></b>`;
+    tickMarket();
+  }else el.innerHTML='🟢 <b>Mercat obert.</b>';
+  renderAnnounce(); renderMarket();
 }
 async function saveMarket(closesAt,manual,msg){ if(await adminRpc('admin_set_market',{p_closes_at:closesAt,p_manual_closed:manual})){ setAdminMessage('✅ '+msg); await loadMarket(); if(!state.market) alert('⚠️ S’ha desat, però no es pot llegir l’estat del mercat. Falta el permís de lectura a la taula market_settings (executa el SQL d’arreglament).'); else alert('✅ '+msg+(marketClosed()?' El mercat està tancat.':(state.market.closes_at?' El mercat es tancarà el '+fmtData(new Date(state.market.closes_at))+'.':''))); } }
 if($('marketSave')){
@@ -839,8 +982,24 @@ async function backupNow(){
     setTimeout(()=>URL.revokeObjectURL(a.href),4000); setAdminMessage('✅ Còpia de seguretat descarregada.'); return true;
   }catch(e){ alert('⚠️ No s’ha pogut fer la còpia: '+e.message); return false; }
 }
-async function loadAnnounce(){ const r=await api('announcements?active=eq.true&order=id.desc&limit=1&select=id,text'); state.announce=r.ok?((await r.json())[0]||null):null; renderAnnounce(); }
-function renderAnnounce(){ const el=$('announceBanner'), a=state.announce; if(!el) return; el.innerHTML=(a&&!localStorage.getItem('ann_'+a.id))?`<span>📣 ${escapeHtml(a.text)}</span><button data-ann="${a.id}" aria-label="Tancar">✕</button>`:''; }
+async function loadAnnounce(){
+  try{ const r=await api('announcements?active=eq.true&order=id.desc&limit=1&select=id,text,created_at'); state.announce=r.ok?((await r.json())[0]||null):null; }
+  catch{ state.announce=null; }
+  renderAnnounce();
+}
+function isMarketOpenAnnouncement(text){
+  const t=String(text||'').normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
+  return /^(?:📣\s*)?(?:ja podeu (?:fer (?:els )?fitxatges|fitxar)|(?:el )?mercat (?:ja )?(?:es|esta) obert)\b[^.!?\n]*(?:[.!?‼️]+\s*)?$/.test(t);
+}
+function renderAnnounce(){
+  const el=$('announceBanner'), a=state.announce; if(!el) return;
+  let visible=!!a&&!localStorage.getItem('ann_'+a.id);
+  if(visible&&isMarketOpenAnnouncement(a.text)){
+    const created=Date.parse(a.created_at), cutoff=Date.parse(state.market?.closes_at);
+    visible=marketStatus()==='open'&&Number.isFinite(created)&&Date.now()-created<7*864e5&&(!Number.isFinite(cutoff)||created>cutoff-7*864e5);
+  }
+  el.innerHTML=visible?`<span>📣 ${escapeHtml(a.text)}</span><button data-ann="${escapeHtml(a.id)}" aria-label="Tancar l’avís">✕</button>`:'';
+}
 $('announceBanner').addEventListener('click',e=>{ const b=e.target.closest('[data-ann]'); if(b){ localStorage.setItem('ann_'+b.dataset.ann,'1'); renderAnnounce(); } });
 $('adminCheckBtn').onclick=checkRound; $('adminBackup').onclick=backupNow;
 $('annPost').onclick=async()=>{ const t=$('annText').value.trim(); if(t.length<3) return alert('Escriu un avís.'); if(await adminRpc('admin_post_announcement',{p_text:t})){ $('annText').value=''; alert('✅ Avís publicat.'); await loadAnnounce(); } };
@@ -1681,17 +1840,21 @@ init();
 
 /*HIST-START*/
 /* ===== HISTORIAL DE LA PLANTILLA ===== */
-let _histAt=0;
+let _histAt=0, _histPending=null;
 async function loadHistory(force){
   const box=$('histBox'); if(!box) return;
+  if(_histPending) return _histPending;
   if(!force&&state.hist&&Date.now()-_histAt<8000) return;
+  const owner=state.teamId;
   _histAt=Date.now();
-  try{
+  _histPending=(async()=>{ try{
     const r=await rpc('get_squad_history',{}), t=await r.text(); if(!r.ok) throw new Error(t.slice(0,140));
+    if(owner!==state.teamId) return;
     state.hist=(JSON.parse(t).rounds)||[];
     if(state.histSel==null||state.histSel>state.hist.length) state.histSel=state.hist.length?state.hist.length-1:0;
     renderHistory();
-  }catch(e){ box.innerHTML=`<p class="st-empty">No s’ha pogut carregar l’historial.<br><small>${escapeHtml(e.message||'')}</small></p>`; }
+  }catch(e){ if(owner===state.teamId) box.innerHTML=`<p class="st-empty">No s’ha pogut carregar l’historial.<br><small>${escapeHtml(e.message||'')}</small></p>`; } })();
+  try{ await _histPending; }finally{ _histPending=null; }
 }
 function hsRes(r){ return r==='win'?'Victòria':(r==='loss'?'Derrota':'Sense partit'); }
 function hsPts(v){ if(v===null||v===undefined) return '—'; v=Number(v); return (v>0?'+':'')+f1(v); }
@@ -1701,6 +1864,77 @@ function hsCurrent(){
   const pl=(state.rosterPlayers||[]).map(x=>{ const p=(state.players||[]).find(q=>String(q.id)===String(x.player_id)); return p?{id:p.id,name:p.name,surname:p.surname,photo:p.photo_url,real_team_id:p.real_team_id,pts:null,result:null,captain:String(state.captainId||'')===String(p.id)}:null; }).filter(Boolean);
   const co=(state.rosterCoaches||[]).map(x=>{ const c=(state.coaches||[]).find(q=>String(q.id)===String(x.coach_id)); return c?{id:c.id,name:c.name,surname:c.surname,photo:c.photo_url,real_team_id:x.real_team_id,pts:null,result:null}:null; }).filter(Boolean);
   return {players:pl,coaches:co};
+}
+function isoWeek(day){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(day||'')) return null;
+  const d=new Date(day+'T00:00:00Z'); if(!Number.isFinite(+d)) return null;
+  d.setUTCDate(d.getUTCDate()+4-(d.getUTCDay()||7));
+  const year=d.getUTCFullYear(), jan=new Date(Date.UTC(year,0,1));
+  return `${year}-${String(Math.ceil(((d-jan)/864e5+1)/7)).padStart(2,'0')}`;
+}
+async function historyRows(path){
+  const rows=[];
+  for(let offset=0;;offset+=500){
+    const r=await api(`${path}&limit=500&offset=${offset}`); if(!r.ok) throw new Error();
+    const part=await r.json(); rows.push(...part);
+    if(part.length<500) return rows;
+  }
+}
+async function loadRoundExtras(force=false){
+  const owner=state.session?.user?.id;
+  if(!owner||(!force&&state.roundExtras)||state.roundExtrasLoad===owner) return;
+  state.roundExtrasLoad=owner;
+  const filter=`user_id=eq.${encodeURIComponent(owner)}`;
+  const [bonus,att]=await Promise.allSettled([
+    historyRows(`bonus_points?${filter}&select=id,kind,ref,points&order=id`),
+    historyRows(`match_attendance?${filter}&select=match_id,points,club_matches(match_date)&order=match_id`)
+  ]);
+  if(owner!==state.session?.user?.id) return;
+  state.roundExtrasLoad=null;
+  const x={prediction:new Map(),week:new Map(),unknownQR:0,other:0,bonus:bonus.status==='fulfilled',attendance:att.status==='fulfilled'};
+  const week=id=>{ if(!x.week.has(id)) x.week.set(id,{qr:0,missions:0}); return x.week.get(id); };
+  if(x.bonus) for(const row of bonus.value){
+    const ref=String(row.ref||''), pts=Number(row.points||0);
+    if(row.kind==='predict'||row.kind==='predict_full'){
+      const id=ref.split(':')[0]; if(/^\d+$/.test(id)) x.prediction.set(id,(x.prediction.get(id)||0)+pts); else x.other+=pts;
+    }else if(/^mission_/.test(row.kind)&&/^\d{4}-\d{2}$/.test(ref)) week(ref).missions+=pts;
+    else x.other+=pts;
+  }
+  if(x.attendance) for(const row of att.value){
+    const id=isoWeek(row.club_matches?.match_date), pts=Number(row.points||0);
+    if(id) week(id).qr+=pts; else x.unknownQR+=pts;
+  }
+  state.roundExtras=x;
+  const hadFocus=$('roundBreakdown')?.contains(document.activeElement); renderHistory();
+  if(hadFocus) $('roundBreakdown')?.querySelector('summary')?.focus({preventScroll:true});
+}
+function pointsWeekHtml(){
+  const x=state.roundExtras;
+  if(!x) return '<p>Carregant els extres…</p>';
+  const ids=[...x.week.keys()].sort().reverse();
+  const active=ids.includes(state.histWeek)?state.histWeek:ids[0];
+  const row=x.week.get(active);
+  const weekName=id=>`Setmana ${Number(id.slice(5))} de ${id.slice(0,4)}`;
+  if(!ids.length&&x.bonus&&x.attendance&&!x.unknownQR&&!x.other) return '<p>Encara no tens punts de QR ni de missions.</p>';
+  const value=(known,val)=>known?`${hsPts(val)} pts`:'No disponible';
+  return (row?`<label for="histWeek">Setmana del calendari</label><select id="histWeek">${ids.map(w=>`<option value="${w}"${w===active?' selected':''}>${weekName(w)}</option>`).join('')}</select><dl class="points-grid"><div><dt>Assistència amb QR</dt><dd>${value(x.attendance,row.qr)}</dd></div><div><dt>Missions</dt><dd>${value(x.bonus,row.missions)}</dd></div></dl>`:'')+
+    (x.unknownQR?`<p>Assistència sense data de partit: <b>${hsPts(x.unknownQR)} pts</b>.</p>`:'')+
+    (x.other?`<p>Altres extres sense jornada assignada (com invitacions o ratxes): <b>${hsPts(x.other)} pts</b>.</p>`:'')+
+    (!x.bonus||!x.attendance?'<p>No s’han pogut carregar tots els extres. <button type="button" class="secondary" id="reloadRoundExtras">Torna-ho a provar</button></p>':'');
+}
+function roundBreakdown(cur){
+  if(!cur) return '';
+  const by=rows=>rows.reduce((a,r)=>a+Number(r.pts||0),0);
+  const players=by(cur.players), coaches=by(cur.coaches), captain=cur.players.some(p=>p.captain&&p.result==='win')?10:0;
+  const valid=Math.abs(Number(cur.pts)-players-coaches-captain)<0.005;
+  const x=state.roundExtras, pred=x?.bonus?(x.prediction.get(String(cur.round_id))||0):null;
+  const line=(name,v)=>`<div><dt>${name}</dt><dd>${v==null?'—':hsPts(v)+' pts'}</dd></div>`;
+  return `<details id="roundBreakdown" class="round-breakdown"${state.histDetails?' open':''}>
+    <summary>Com s’han sumat els punts de la Jornada ${cur.round_number}?</summary>
+    <dl class="points-grid">${line('Jugadors',valid?players:null)}${line('Entrenadors',valid?coaches:null)}${line('Extra de capità',valid?captain:null)}${line('Pronòstics',pred)}${line('Total de la jornada (pista i pronòstics)',pred==null?null:Number(cur.pts)+pred)}</dl>
+    ${valid?'':`<p>El detall de la pista no coincideix amb el total oficial (${hsPts(cur.pts)} pts). Es manté el total oficial.</p>`}
+    <h5>QR i missions per setmana</h5><p>Aquests punts compten a la classificació, però es guarden per setmana del calendari i no s’assignen automàticament a cap jornada Fantasy.</p><div id="histWeekData">${pointsWeekHtml()}</div>
+  </details>`;
 }
 function renderHistory(){
   const box=$('histBox'), sub=$('histSub'); if(!box) return;
@@ -1725,13 +1959,28 @@ function renderHistory(){
   let head;
   if(isNow) head=`<div class="hs-head"><b>Plantilla actual</b><span>${cur.players.length}/8 jugadors · ${cur.coaches.length}/2 entrenadors</span></div>`;
   else { const dp=prev?Number(prev.pos)-Number(cur.pos):0; head=`<div class="hs-head"><b>Jornada ${cur.round_number}</b><span class="hs-pill ${Number(cur.pts)>0?'pos':(Number(cur.pts)<0?'neg':'')}">${hsPts(cur.pts)} pts</span><span>Acumulat ${f1(cur.total)}</span><span>Posició ${cur.pos}/${cur.teams}${dp>0?` <i class="hs-up">▲${dp}</i>`:(dp<0?` <i class="hs-down">▼${-dp}</i>`:'')}</span></div>`; }
-  const det=head+`<div class="hs-sec">Jugadors</div>${cur.players.length?cur.players.map(rowP).join(''):'<p class="st-empty">Cap jugador.</p>'}<div class="hs-sec">Entrenadors</div>${cur.coaches.length?cur.coaches.map(rowC).join(''):'<p class="st-empty">Cap entrenador.</p>'}`+(outs.length?`<div class="hs-out"><b>🚪 Ja no hi eren${isNow?' (respecte a l’última jornada)':' (respecte a la jornada anterior)'}:</b> ${escapeHtml(outs.join(', '))}</div>`:'');
-  box.innerHTML=kp+ch+`<h4>Plantilla jornada a jornada</h4><div class="hs-chips">${chips}</div><div id="histDet">${det}</div><small class="hs-note">Punts de pista: jugadors, entrenadors i capità (+10 si guanya). No inclou els extres (missions, partits vists, pronòstics…). Toca una persona per veure’n la fitxa.</small>`;
+  const det=head+roundBreakdown(isNow?null:cur)+`<div class="hs-sec">Jugadors</div>${cur.players.length?cur.players.map(rowP).join(''):'<p class="st-empty">Cap jugador.</p>'}<div class="hs-sec">Entrenadors</div>${cur.coaches.length?cur.coaches.map(rowC).join(''):'<p class="st-empty">Cap entrenador.</p>'}`+(outs.length?`<div class="hs-out"><b>🚪 Ja no hi eren${isNow?' (respecte a l’última jornada)':' (respecte a la jornada anterior)'}:</b> ${escapeHtml(outs.join(', '))}</div>`:'');
+  box.innerHTML=kp+ch+`<h4>Plantilla jornada a jornada</h4><div class="hs-chips">${chips}</div><div id="histDet">${det}</div><small class="hs-note">Les gràfiques mostren només els punts de pista. Obre el desglossament d’una jornada per veure també els pronòstics i consulta el QR i les missions per setmana.</small>`;
 }
-document.addEventListener('click',e=>{
-  const card=$('histCard'); if(!card||!card.contains(e.target)) return;
-  const chip=e.target.closest('[data-hs]'); if(chip){ state.histSel=Number(chip.dataset.hs); renderHistory(); return; }
-  const row=e.target.closest('.hs-row'); if(row){ openStats(Number(row.dataset.id),row.dataset.kind==='coach'?'coach':'player',row.dataset.tid?Number(row.dataset.tid):null); }
+$('rankBreakdown').onclick=async()=>{
+  showSection('team'); await loadHistory();
+  if(state.hist?.length){ state.histSel=state.hist.length-1; state.histDetails=true; renderHistory(); loadRoundExtras(); }
+  $('histCard').scrollIntoView({block:'start'}); $('roundBreakdown')?.querySelector('summary')?.focus({preventScroll:true});
+};
+$('histCard').addEventListener('toggle',e=>{
+  if(e.target.id!=='roundBreakdown'||!e.target.isConnected) return;
+  state.histDetails=e.target.open;
+  if(e.target.open) loadRoundExtras();
+},true);
+$('histCard').addEventListener('change',e=>{
+  if(e.target.id!=='histWeek') return;
+  state.histWeek=e.target.value;
+  const data=$('histWeekData'); data.innerHTML=pointsWeekHtml(); $('histWeek')?.focus({preventScroll:true});
+});
+$('histCard').addEventListener('click',e=>{
+  const chip=e.target.closest('[data-hs]'); if(chip){ state.histSel=Number(chip.dataset.hs); renderHistory(); document.querySelector(`[data-hs="${state.histSel}"]`)?.focus({preventScroll:true}); return; }
+  if(e.target.closest('#reloadRoundExtras')){ loadRoundExtras(true); return; }
+  const row=e.target.closest('.hs-row'); if(row) openStats(Number(row.dataset.id),row.dataset.kind==='coach'?'coach':'player',row.dataset.tid?Number(row.dataset.tid):null);
 });
 /*HIST-END*/
 
@@ -2134,7 +2383,7 @@ function tapPick(btn){
 
 /*CARDS-START*/
 /* Cromos coleccionables: sobre diari + extres pels minijocs (només diversió, sense punts del Fantasy) */
-var CD={data:null,filter:'all',page:0,go:null};
+var CD={data:null,progress:null,checkedDay:null,request:0,filter:'all',page:0,go:null};
 function cdEntity(k,id){ return k==='c'?(state.coaches||[]).find(x=>String(x.id)===String(id)):(state.players||[]).find(x=>String(x.id)===String(id)); }
 function cdCoachPhoto(c){ return (c.photo_url&&String(c.photo_url).includes('/storage/v1/'))?c.photo_url:`entrenador-${c.id}.jpeg`; }
 function cdInfo(k,id){
@@ -2148,17 +2397,46 @@ function cdHtml(k,id,rarity,opts){
   const star=r==='gold'?'★ Or':r==='silver'?'★ Plata':'';
   return `<div class="cd r-${r}" data-ck="${k}" data-cdid="${id}"><div class="cd-ph"><img src="${escapeHtml(i.photo)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"></div><div class="cd-n">${escapeHtml(i.name)}</div><div class="cd-t">${escapeHtml(i.team)}</div>${star?`<span class="cd-r">${star}</span>`:''}${opts.qty>1?`<span class="cd-q">×${opts.qty}</span>`:''}${opts.isNew?'<span class="cd-new">NOU</span>':''}</div>`;
 }
+const packGames=['fts','who','hl','mem','ord','eq','vf','tap'];
+const madridDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit',day:'2-digit'});
+function gameDate(){
+  const parts=Object.fromEntries(madridDate.formatToParts().map(p=>[p.type,p.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+function refreshPackDay(){ if(state.teamId&&CD.checkedDay!==gameDate()) loadCards(); }
+setInterval(refreshPackDay,60000);
 async function loadCards(){
   const card=$('cdCard'); if(!card) return;
-  try{ CD.data=await lgCall('get_my_cards'); }catch(e){ card.style.display='none'; return; }
-  try{ CD.sales=await lgCall('get_card_sales_today'); }catch{ CD.sales=null; }
-  card.style.display=''; renderCardsCard();
+  const owner=state.teamId, req=++CD.request;
+  CD.checkedDay=gameDate();
+  const [d,progress,sales]=await Promise.all([
+    lgCall('get_my_cards').catch(()=>null),lgCall('get_my_pack_progress').catch(()=>null),lgCall('get_card_sales_today').catch(()=>null)
+  ]);
+  if(state.teamId!==owner||CD.request!==req) return;
+  CD.data=d; CD.progress=progress; CD.sales=sales;
+  card.style.display=d?'':'none';
+  if(d) renderCardsCard(); else renderPackProgress();
 }
 function cdOwnedMap(){ const m={}; ((CD.data&&CD.data.cards)||[]).forEach(c=>{ m[c.kind+':'+c.id]=c; }); return m; }
+function renderPackProgress(){
+  const p=CD.progress, current=p?.date===gameDate()&&Array.isArray(p.games);
+  const earned=new Set(current?p.games.filter(g=>packGames.includes(g)):[]);
+  document.querySelectorAll('[data-pack-game]').forEach(el=>{
+    const done=earned.has(el.dataset.packGame);
+    el.textContent=current?(done?'✓ Sobre guanyat avui':'Sobre extra disponible'):'Estat del sobre no disponible';
+    el.classList.toggle('earned',done);
+  });
+  const el=$('packProgress'); if(!el) return;
+  const d=CD.data; if(!d){ el.replaceChildren(); return; }
+  const daily=d.daily_ready===true?'Disponible':d.daily_ready===false?'Ja obert':'Estat no disponible';
+  const extra=Math.max(0,Number(d.packs||0)-(d.daily_ready===true?1:0));
+  el.innerHTML=`<div><strong>Sobre diari</strong><span>${daily}</span></div><div><strong>Minijocs avui</strong><span>${current?`${earned.size} de ${packGames.length} sobres guanyats`:'Progrés no disponible'}</span></div><div><strong>Sobres extres per obrir</strong><span>${extra}</span></div>`;
+}
 function renderCardsCard(){
   const d=CD.data; if(!d) return; const own=Object.keys(cdOwnedMap()).length, tot=(d.pool||[]).length||0, p=Number(d.packs||0);
-  $('cdSub').textContent=`Tens ${own} cromos de ${tot}. `+(p>0?`Tens ${p} ${p===1?'sobre':'sobres'} per obrir!`:'Torna demà per un sobre nou, o juga a un minijoc per guanyar-ne un d’extra.');
+  $('cdSub').textContent=`Tens ${own} de ${tot} cromos. El sobre diari i els extres són independents.`;
   const b=$('cdOpenBtn'); b.disabled=p<1; b.textContent=p>0?`🎁 Obrir sobre${p>1?` (${p})`:''}`:'🎁 Cap sobre ara';
+  renderPackProgress();
 }
 function cdModal(id,inner){ let m=$(id); if(!m){ m=document.createElement('div'); m.id=id; m.className='mg-modal cd-modal'; document.body.appendChild(m); m.addEventListener('click',e=>{ if(e.target===m||e.target.closest('[data-cdx]')) cdCloseModal(m); }); }
   m.innerHTML=inner; m.style.display='flex'; document.body.style.overflow='hidden'; return m; }
@@ -2225,11 +2503,12 @@ async function cdOpenPack(){
   $('pkGo').onclick=async()=>{
     $('pkGo').disabled=true; let r;
     try{ r=await lgCall('open_pack'); }catch(e){ alert('⚠️ '+e.message); cdCloseModal(m); loadCards(); return; }
+    loadCards();
     const cards=(r&&r.cards)||[]; let left=cards.length;
     $('pkStage').innerHTML=`<p class="st-empty" id="pkHint">Toca cada cromo per girar-lo</p><div class="pk-cards">${cards.map((c,i)=>`<div class="pk-flip" data-pi="${i}"><div class="pk-in"><div class="pk-back">🏀</div><div class="pk-front">${cdHtml(c.kind,c.id,c.rarity,{isNew:c.new})}</div></div></div>`).join('')}</div><div id="pkEnd"></div>`;
     $('pkStage').querySelectorAll('.pk-flip').forEach(el=>el.onclick=()=>{
       if(el.classList.contains('on')) return; el.classList.add('on'); const c=cards[Number(el.dataset.pi)]; if(c.rarity!=='normal'||c.new) confetti(); left--;
-      if(left===0){ $('pkHint').textContent=`Tens ${r.packs_left||0} ${r.packs_left===1?'sobre':'sobres'} més.`; $('pkEnd').innerHTML=`<button class="primary" id="pkAlbum" type="button">📖 Veure l’àlbum</button> <button class="secondary" data-cdx type="button">Tancar</button>`; $('pkAlbum').onclick=async()=>{ cdCloseModal(m); await loadCards(); cdOpenAlbum(); }; loadCards(); } });
+      if(left===0){ $('pkHint').textContent=`Tens ${r.packs_left||0} ${r.packs_left===1?'sobre':'sobres'} més.`; $('pkEnd').innerHTML=`<button class="primary" id="pkAlbum" type="button">📖 Veure l’àlbum</button> <button class="secondary" data-cdx type="button">Tancar</button>`; $('pkAlbum').onclick=()=>{ cdCloseModal(m); cdOpenAlbum(); }; } });
   };
 }
 function initCards(){
@@ -2258,7 +2537,7 @@ function polishRankMove(pos){
 (function polishInit(){
   const _ss=window.showSection;
   if(typeof _ss==='function'){ window.showSection=function(id){ const r=_ss.apply(this,arguments); try{ document.body.dataset.sec=id; polishSync(); }catch{} return r; }; showSection=window.showSection; }
-  function polishSync(){ const t=document.querySelector('nav.tabs .tab.active'); if(t&&t.scrollIntoView){ try{ t.scrollIntoView({inline:'center',block:'nearest',behavior:'smooth'}); }catch{} } }
+  function polishSync(){ const t=document.querySelector('nav.tabs .tab.active'); if(t?.offsetWidth&&t.scrollIntoView&&!window.matchMedia('(max-width: 760px)').matches){ try{ t.scrollIntoView({inline:'center',block:'nearest',behavior:'smooth'}); }catch{} } }
   function build(){ document.body.dataset.sec=document.querySelector('.section.active')?.id||'home'; polishSync(); }
   function theme(){
     const b=document.getElementById('themeBtn'); if(!b) return; let d=false; try{ d=localStorage.getItem('fq_dark')==='1'; }catch{}
