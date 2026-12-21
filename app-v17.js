@@ -76,7 +76,7 @@ async function login(){
 }
 
 function logout(){
-  state.admin=false; clearAdminHighlights();
+  state.admin=false; clearAdminHighlights(); clearPhotoPanel();
   _isClub=null;
   try{ pushDetach(); }catch(e){}
   try{ botHide(); }catch(e){}
@@ -1900,7 +1900,7 @@ document.addEventListener('click',e=>{
 });
 setInterval(()=>{ if(document.visibilityState==='visible'){ loadBadges(); } },600000);
 
-const APP_VERSION=116; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
+const APP_VERSION=118; { const el=$('verJs'); if(el) el.textContent='v'+APP_VERSION; }
 
 /* ===== ANIMACIONS ===== */
 const reduceMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -2974,23 +2974,72 @@ document.addEventListener('focusin',e=>{ const s=e.target.closest&&e.target.clos
 document.addEventListener('click',e=>{ const b=e.target.closest('[data-bu]'); if(!b) return; if(b.dataset.bu==='go') buGo(); else if(b.dataset.bu==='clear'&&!BU.busy){ BU.rows=[]; $('buMsg').textContent=''; buRender(); } });
 /*BU-END*/
 /*PH-START*/
-const PH={q:'',team:'',kind:'players',miss:false};
+const PH={q:'',team:'',kind:'players',miss:false,download:null};
+const PH_EXT={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/avif':'avif','image/gif':'gif','image/heic':'heic','image/heif':'heif'};
+function clearPhotoPanel(){
+  PH.download?.abort(); PH.download=null;
+  PH.q=''; PH.team=''; PH.miss=false;
+  $('phQ').value=''; $('phTeam').value=''; $('phMiss').checked=false;
+  $('phPanel').open=false; $('phGrid').replaceChildren(); $('phDownloadStatus').textContent='';
+}
+function phDownloadUrl(src){
+  if(!src) return null;
+  try{
+    const base=new URL('./',location.href), url=new URL(src,base);
+    if(url.username||url.password) return null;
+    if(url.origin===base.origin&&url.pathname.startsWith(base.pathname)) return url;
+    if(url.origin===new URL(SUPABASE_URL).origin&&url.pathname.startsWith('/storage/v1/object/public/fotos/')) return url;
+  }catch{}
+  return null;
+}
+async function phDownload(button){
+  if(!state.admin||!state.session||PH.download) return;
+  const player=phItems().pl.find(x=>String(x.id)===button.dataset.phDownload);
+  const url=phDownloadUrl(player?.src);
+  if(!url) return;
+  const status=$('phDownloadStatus'), pending=new AbortController();
+  PH.download=pending; button.disabled=true;
+  status.textContent=`Preparant la foto de ${player.name}…`;
+  try{
+    const r=await fetch(url,{signal:pending.signal,credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+    if(!r.ok) throw new Error('Foto no disponible');
+    const blob=await r.blob(), ext=PH_EXT[blob.type];
+    if(!ext||!blob.size) throw new Error('Format no disponible');
+    if(!state.admin||!state.session||pending.signal.aborted) return;
+    const label=buNorm(player.name).replace(/ /g,'-').slice(0,120)||'jugador';
+    const link=document.createElement('a'), objectUrl=URL.createObjectURL(blob);
+    link.href=objectUrl; link.download=`${label}.${ext}`; link.hidden=true;
+    document.body.append(link); link.click();
+    setTimeout(()=>{link.remove(); URL.revokeObjectURL(objectUrl);},60000);
+    status.textContent=`Descàrrega iniciada: ${label}.${ext}`;
+  }catch{
+    if(!pending.signal.aborted) status.textContent=`No s’ha pogut descarregar la foto de ${player.name}. Torna-ho a provar.`;
+  }finally{
+    if(PH.download===pending) PH.download=null;
+    button.disabled=false;
+  }
+}
 function phItems(){
   const pl=(state.players||[]).filter(p=>p.is_active!==false).map(p=>({kind:'players',id:p.id,name:whoName(p),team:teamName(p.real_team_id)||'',tid:String(p.real_team_id||''),src:(p.photo_url&&!/logo|placeholder/i.test(String(p.photo_url)))?p.photo_url:''}));
   const co=(state.coaches||[]).filter(c=>c.is_active!==false).map(c=>({kind:'coaches',id:c.id,name:String(coachName(c)||whoName(c)||''),team:'Entrenador',tid:'',src:(c.photo_url&&String(c.photo_url).includes('/storage/v1/'))?c.photo_url:''}));
   return {pl,co};
 }
 function phRender(){
-  const box=$('phGrid'); if(!box) return;
+  const box=$('phGrid'); if(!box||!state.admin||!state.session) return;
   const {pl,co}=phItems();
   const all=PH.kind==='players'?pl:co;
   const sel=$('phTeam');
   if(sel){ sel.style.display=PH.kind==='players'?'':'none'; if(!sel.dataset.ok||sel.dataset.n!==String((state.realTeams||state.teams||[]).length)){ const ts=[...new Map(pl.map(x=>[x.tid,x.team])).entries()].filter(x=>x[0]).sort((a,b)=>a[1].localeCompare(b[1],'ca')); sel.innerHTML='<option value="">Tots els equips</option>'+ts.map(([id,n])=>`<option value="${id}">${escapeHtml(n)}</option>`).join(''); sel.value=PH.team; sel.dataset.ok='1'; sel.dataset.n=String((state.realTeams||state.teams||[]).length); } }
-  const q=PH.q.trim().toLowerCase();
-  const list=all.filter(x=>(!q||x.name.toLowerCase().includes(q))&&(PH.kind!=='players'||!PH.team||x.tid===PH.team)&&(!PH.miss||!x.src)).sort((a,b)=>a.name.localeCompare(b.name,'ca'));
+  const q=buNorm(PH.q).split(' ').filter(Boolean);
+  const list=all.filter(x=>q.every(term=>buNorm(x.name).includes(term))&&(PH.kind!=='players'||!PH.team||x.tid===PH.team)&&(!PH.miss||!x.src)).sort((a,b)=>a.name.localeCompare(b.name,'ca'));
   const withPh=all.filter(x=>x.src).length;
   $('phSum').textContent=`${withPh} de ${all.length} amb foto · ${all.length-withPh} sense foto · es mostren ${list.length}`;
-  box.innerHTML=list.length?list.map(x=>`<button type="button" class="ph-t${x.src?'':' ph-miss'}" data-ph-kind="${x.kind}" data-ph-id="${x.id}" title="Reenquadrar / veure">${x.src?`<img src="${escapeHtml(x.src)}" alt="" loading="lazy" decoding="async" onerror="this.replaceWith(Object.assign(document.createElement('i'),{textContent:'⚠️'}))">`:'<i>📷</i>'}<span>${escapeHtml(x.name)}</span><small>${escapeHtml(x.team)}</small></button>`).join(''):'<p class="st-empty">Cap resultat.</p>';
+  box.innerHTML=list.length?list.map(x=>{
+    const photo=x.src?`<img src="${escapeHtml(x.src)}" alt="" loading="lazy" decoding="async" onerror="this.replaceWith(Object.assign(document.createElement('i'),{textContent:'⚠️'}))">`:'<i>📷</i>';
+    const id=escapeHtml(x.id), name=escapeHtml(x.name), team=escapeHtml(x.team);
+    const download=x.kind==='players'&&phDownloadUrl(x.src)?`<button type="button" class="secondary ph-download" data-ph-download="${id}" aria-label="Descarrega la foto de ${name}, ${team}">Descarrega la foto</button>`:'';
+    return `<div class="ph-entry"><button type="button" class="ph-t${x.src?'':' ph-miss'}" data-ph-kind="${x.kind}" data-ph-id="${id}" title="Reenquadrar / veure">${photo}<span>${name}</span><small>${team}</small></button>${download}</div>`;
+  }).join(''):'<p class="st-empty">Cap resultat.</p>';
 }
 document.addEventListener('input',e=>{ if(e.target.id==='phQ'){ PH.q=e.target.value; phRender(); } });
 document.addEventListener('change',e=>{
@@ -2998,6 +3047,7 @@ document.addEventListener('change',e=>{
   else if(e.target.id==='phMiss'){ PH.miss=e.target.checked; phRender(); }
 });
 document.addEventListener('click',e=>{
+  const d=e.target.closest('[data-ph-download]'); if(d){ phDownload(d); return; }
   const k=e.target.closest('[data-ph-k]'); if(k){ PH.kind=k.dataset.phK; document.querySelectorAll('[data-ph-k]').forEach(b=>b.classList.toggle('primary',b===k)); document.querySelectorAll('[data-ph-k]').forEach(b=>b.classList.toggle('secondary',b!==k)); phRender(); return; }
   const t=e.target.closest('[data-ph-id]'); if(t){ const src=t.querySelector('img'); if(!src) return alert('Aquesta persona encara no té foto. Pots pujar-la amb “Pujar fotos en bloc” o amb el botó 📷 de la gestió de jugadors.'); openCrop(t.dataset.phKind,Number(t.dataset.phId)); }
 });
